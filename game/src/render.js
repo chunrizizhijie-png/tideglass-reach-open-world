@@ -4,6 +4,7 @@ import { WORLD, BIOMES, LAKES, SEA, ROAD, ROAD_NORTH, ROAD_WEST, LANDMARKS, HOUS
 
 import { paintGround, paintWater, paintSettlement, paintAir, paintConifer, paintStones, paintRoadMarks } from "./atmosphere.js";
 import { paintFoe, paintCombat } from "./combat-art.js";
+import { drawTradeStations } from "./trade-render.js";
 
 export function drawWorld(ctx, cam, view, state, t) {
   drawGround(ctx, cam, view);
@@ -18,6 +19,7 @@ export function drawWorld(ctx, cam, view, state, t) {
   paintSettlement(ctx, cam, view, t);
   for (const lm of LANDMARKS) drawLandmark(ctx, lm, cam, t, state);
   paintAir(ctx, cam, view, state, t);
+  drawTradeStations(ctx, cam, view, state, t);
   for (const s of state.shards) if (!s.taken) drawShard(ctx, s.x - cam.x, s.y - cam.y, t);
   for (const e of state.enemies) paintFoe(ctx, e, cam, t);
   for (const n of state.npcs) drawPerson(ctx, n.x - cam.x, n.y - cam.y, n.color, n.name, t, false);

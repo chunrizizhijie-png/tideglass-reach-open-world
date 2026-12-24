@@ -4,6 +4,8 @@ import { WORLD, LANDMARKS, NPCS, QUESTS, SHARDS, SEA, inWater, biomeAt, seededRa
 import { drawWorld, drawMinimap, label } from "./render.js";
 
 import { roster, newCombat, act, tickCombat, warning } from "./combat.js";
+import { newManifest, newTradeSession, tradeKey, advanceTrade } from "./activities.js";
+import { drawTradeHud } from "./trade-render.js";
 
 const canvas = document.getElementById("game");
 const ctx = canvas.getContext("2d");
@@ -21,6 +23,7 @@ export function makeState() {
     shards: SHARDS.map((s) => ({ ...s })),
     enemies,
     combat: newCombat(),
+    provisions: newManifest(),
     questIndex: 0,
     collected: 0,
     discovered: new Set(["harbor"]),
@@ -38,6 +41,7 @@ export function makeState() {
 }
 
 const state = makeState();
+const tradeSession = newTradeSession();
 const keys = new Set();
 let mouse = { x: 0, y: 0, down: false };
 let last = performance.now();
@@ -50,6 +54,8 @@ addEventListener("resize", resize);
 resize();
 
 addEventListener("keydown", (e) => {
+  if (!shot && !e.repeat && tradeKey(state, tradeSession, e.key.toLowerCase())) { e.preventDefault(); return; }
+  if (!shot && tradeSession.ledger) return;
   keys.add(e.key.toLowerCase());
   if (e.key.toLowerCase() === "m") state.showMap = !state.showMap;
   if (e.key.toLowerCase() === "q") state.showQuests = !state.showQuests;
@@ -60,7 +66,7 @@ addEventListener("keydown", (e) => {
 });
 addEventListener("keyup", (e) => keys.delete(e.key.toLowerCase()));
 canvas.addEventListener("mousemove", (e) => { mouse.x = e.offsetX; mouse.y = e.offsetY; });
-canvas.addEventListener("mousedown", (e) => { mouse.down = true; mouse.x = e.offsetX; mouse.y = e.offsetY; attack(); });
+canvas.addEventListener("mousedown", (e) => { if (tradeSession.ledger) return; mouse.down = true; mouse.x = e.offsetX; mouse.y = e.offsetY; attack(); });
 addEventListener("mouseup", () => { mouse.down = false; });
 
 function say(text, seconds = 6) {
@@ -342,10 +348,11 @@ say(state.message, shot ? 60 : 9);
 function frame(now) {
   const dt = Math.min(50, now - last);
   last = now;
-  if (!shot) step(dt, now);
+  if (!shot && !tradeSession.ledger) { step(dt, now); advanceTrade(state, tradeSession, dt); }
   const cam = camera();
   drawWorld(ctx, cam, { w: canvas.width, h: canvas.height }, state, now);
   drawHud(now);
+  if (!shot) drawTradeHud(ctx, { w: canvas.width, h: canvas.height }, state, tradeSession);
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
