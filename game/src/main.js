@@ -11,6 +11,8 @@ import { chartLabels } from "./east-art.js";
 import { newTravel, stepVehicle, discoverPost, stepFlight } from "./travel-motion.js";
 import { drawTravelWorld, drawTravelLedger, travelInput, travelShot } from "./travel.js";
 
+import { createSfx, installSfxControls } from "./sfx.js";
+
 const canvas = document.getElementById("game");
 const ctx = canvas.getContext("2d");
 const params = new URLSearchParams(location.search);
@@ -56,6 +58,20 @@ const keys = new Set();
 let mouse = { x: 0, y: 0, down: false };
 let last = performance.now();
 
+let soundStorage=null;
+if(!shot)try{soundStorage=window.localStorage;}catch{}
+const sfx=createSfx({disabled:!!shot,storage:soundStorage});
+const soundControls=installSfxControls(sfx,{hidden:!!shot});
+let soundFocused=true;
+if(!shot){
+  const gesture=e=>{if(e.isTrusted){soundFocused=true;void sfx.unlock();}};
+  addEventListener("pointerdown",gesture,{capture:true,passive:true});
+  addEventListener("keydown",gesture,{capture:true});
+  addEventListener("blur",()=>{soundFocused=false;sfx.setPaused(true);});
+  addEventListener("focus",()=>{soundFocused=true;});
+  document.addEventListener("visibilitychange",()=>{if(document.hidden)sfx.setPaused(true);});
+}
+
 function resize() {
   canvas.width = Math.min(innerWidth, 1600);
   canvas.height = Math.min(innerHeight, 1000);
@@ -64,6 +80,7 @@ addEventListener("resize", resize);
 resize();
 
 addEventListener("keydown", (e) => {
+  if(soundControls.handleKey(e)){keys.clear();mouse.down=false;return;}
   if (!shot) {
     const k=e.key.toLowerCase(), clearInput=()=>{keys.clear();mouse.down=false;e.preventDefault();};
     if (tradeSession.ledger) { if(!e.repeat)tradeKey(state,tradeSession,k); clearInput();return; }
@@ -85,8 +102,8 @@ addEventListener("keydown", (e) => {
   if (e.key.toLowerCase() === "m" && !e.repeat) { state.showMap = !state.showMap; state.showQuests=false; keys.clear(); mouse.down=false; }
   if (e.key.toLowerCase() === "q" && !e.repeat) { state.showQuests = !state.showQuests; state.showMap=false; keys.clear(); mouse.down=false; }
   if (e.key.toLowerCase() === "e") interact();
-  if (!e.repeat && e.key.toLowerCase() === "z") act(state, "dodge");
-  if (!e.repeat && e.key.toLowerCase() === "x") act(state, "pulse");
+  if (!e.repeat && e.key.toLowerCase() === "z") playCombat("dodge");
+  if (!e.repeat && e.key.toLowerCase() === "x") playCombat("pulse");
   if (e.key === " ") { attack(); e.preventDefault(); }
 });
 addEventListener("keyup", (e) => keys.delete(e.key.toLowerCase()));
@@ -121,6 +138,7 @@ function completeQuest() {
   state.player.coins += q.reward;
   say(`Quest complete: ${q.title}  (+${q.reward} coins)`, 7);
   state.questIndex++;
+  sfx.cue("quest");
   const next = currentQuest();
   if (next) setTimeout(() => { if(currentQuest()===next) say(next.giver + ": " + next.text, 7); }, 2600);
   else { state.won = true; state.lit = true; }
@@ -148,7 +166,13 @@ function interact() {
   if (lm) say(`${lm.icon} ${lm.name} — ${lm.blurb}`, 7);
 }
 
-function attack() { act(state, "swing"); }
+function playCombat(action) {
+  const hp=state.enemies.reduce((sum,e)=>sum+e.hp,0);
+  if(!act(state,action))return;
+  if(action==="dodge"||action==="pulse")sfx.cue(action);
+  else sfx.cue(state.enemies.reduce((sum,e)=>sum+e.hp,0)<hp?"hit":"attack");
+}
+function attack() { playCombat("swing"); }
 
 function step(dt, t) {
   if (state.travel.open) return;
@@ -168,13 +192,17 @@ function step(dt, t) {
 
   if (p.inVehicle || p.inBoat) {
     const v = p.inBoat ? state.boat : state.cart;
-    stepVehicle(v, p.inBoat, keys, dt); p.x = v.x; p.y = v.y;
+    stepVehicle(v, p.inBoat, keys, dt); p.x = v.x; p.y = v.y; sfx.resetStride();
   } else {
+    const px=p.x,py=p.y;
     const sprint = keys.has("shift") && p.stamina > 2;
     const speed = (sprint ? 5.6 : 3.4) * (inWater(p.x, p.y) ? 0.45 : 1);
     p.stamina = clamp(p.stamina + (sprint && (dx || dy) ? -dt / 28 : dt / 45), 0, 100);
     p.x = clamp(p.x + dx * speed * dt / 16, 40, WORLD.w - 40);
     p.y = clamp(p.y + dy * speed * dt / 16, 40, WORLD.h - 40);
+    const terrain=biomeAt(p.x,p.y).id;
+    if(state.combat.roll>0)sfx.resetStride();
+    else sfx.walk(Math.hypot(p.x-px,p.y-py),inWater(p.x,p.y)?"water":terrain==="snow"?"snow":["dunes","shore","kilnland","terraces"].includes(terrain)?"sand":"grass",sprint);
   }
 
   const newPost = discoverPost(state);
@@ -183,10 +211,12 @@ function step(dt, t) {
     n.x = n.home[0] + Math.sin(t / 2600 + n.phase) * 46;
     n.y = n.home[1] + Math.cos(t / 3100 + n.phase) * 30;
   }
+  const hpBeforeCombat=p.hp;
   tickCombat(state, dt, dx, dy, WORLD);
+  if(p.hp<hpBeforeCombat)sfx.cue("hurt");
   for (const s of state.shards) {
     if (!s.taken && dist(p, s) < 52) {
-      s.taken = true; state.collected++;
+      s.taken = true; state.collected++; sfx.cue("shard");
       say(`Tideglass shard collected (${state.collected} / 24). It hums like a struck bell.`, 4);
       const q = currentQuest();
       if (q && q.collect && state.collected >= q.collect) completeQuest();
@@ -370,6 +400,7 @@ say(state.message, shot ? 60 : 9);
 function frame(now) {
   const dt = Math.min(50, now - last);
   last = now;
+  sfx.setPaused(!!shot||document.hidden||!soundFocused||tradeSession.ledger||state.showMap||state.showQuests||state.travel.open||!!state.travel.flight);
   if (!shot && !tradeSession.ledger && !state.showMap && !state.showQuests) { step(dt, now); if(!state.travel.open && !state.travel.flight) advanceTrade(state, tradeSession, dt); }
   const cam = camera();
   drawWorld(ctx, cam, { w: canvas.width, h: canvas.height }, state, now);
