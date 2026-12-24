@@ -2,6 +2,8 @@
 // gradients at run time: no images, no fonts to load, no network requests.
 import { WORLD, BIOMES, LAKES, SEA, ROAD, ROAD_NORTH, ROAD_WEST, LANDMARKS, HOUSES, TREES, ROCKS, FLOWERS, GRASS, biomeAt } from "./world.js";
 
+import { drawTradeStations } from "./trade-render.js";
+
 export function drawWorld(ctx, cam, view, state, t) {
   drawGround(ctx, cam, view);
   drawWater(ctx, cam, view, t);
@@ -11,6 +13,7 @@ export function drawWorld(ctx, cam, view, state, t) {
   drawScatter(ctx, cam, view, t);
   for (const h of HOUSES) drawHouse(ctx, h[0] - cam.x, h[1] - cam.y, h[2]);
   for (const lm of LANDMARKS) drawLandmark(ctx, lm, cam, t, state);
+  drawTradeStations(ctx, cam, view, state, t);
   for (const s of state.shards) if (!s.taken) drawShard(ctx, s.x - cam.x, s.y - cam.y, t);
   for (const e of state.enemies) drawEnemy(ctx, e, cam, t);
   for (const n of state.npcs) drawPerson(ctx, n.x - cam.x, n.y - cam.y, n.color, n.name, t, false);
