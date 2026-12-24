@@ -2,15 +2,21 @@
 // gradients at run time: no images, no fonts to load, no network requests.
 import { WORLD, BIOMES, LAKES, SEA, ROAD, ROAD_NORTH, ROAD_WEST, LANDMARKS, HOUSES, TREES, ROCKS, FLOWERS, GRASS, biomeAt } from "./world.js";
 
+import { paintGround, paintWater, paintSettlement, paintAir, paintConifer, paintStones, paintRoadMarks } from "./atmosphere.js";
+
 export function drawWorld(ctx, cam, view, state, t) {
   drawGround(ctx, cam, view);
+  paintGround(ctx, cam, view, t);
   drawWater(ctx, cam, view, t);
+  paintWater(ctx, cam, view, t, state.dayPhase);
   drawRoad(ctx, cam, ROAD, 34);
   drawRoad(ctx, cam, ROAD_NORTH, 26);
   drawRoad(ctx, cam, ROAD_WEST, 26);
+  for (const [road, width] of [[ROAD, 34], [ROAD_NORTH, 26], [ROAD_WEST, 26]]) paintRoadMarks(ctx, cam, view, road, width);
   drawScatter(ctx, cam, view, t);
-  for (const h of HOUSES) drawHouse(ctx, h[0] - cam.x, h[1] - cam.y, h[2]);
+  paintSettlement(ctx, cam, view, t);
   for (const lm of LANDMARKS) drawLandmark(ctx, lm, cam, t, state);
+  paintAir(ctx, cam, view, state, t);
   for (const s of state.shards) if (!s.taken) drawShard(ctx, s.x - cam.x, s.y - cam.y, t);
   for (const e of state.enemies) drawEnemy(ctx, e, cam, t);
   for (const n of state.npcs) drawPerson(ctx, n.x - cam.x, n.y - cam.y, n.color, n.name, t, false);
@@ -20,7 +26,7 @@ export function drawWorld(ctx, cam, view, state, t) {
     drawPerson(ctx, state.player.x - cam.x, state.player.y - cam.y, "#e4572e", "You · Courier", t, true, state.player.facing);
   }
   drawRouteToObjective(ctx, cam, state, t);
-  drawDayTint(ctx, view, state.dayPhase);
+  drawVignette(ctx, view);
 }
 
 function onScreen(x, y, cam, view, pad = 120) {
@@ -58,7 +64,7 @@ function drawWater(ctx, cam, view, t) {
   const g = ctx.createLinearGradient(0, seaY, 0, seaY + 420);
   g.addColorStop(0, "#3fa7c4"); g.addColorStop(0.5, "#22779e"); g.addColorStop(1, "#14506e");
   ctx.fillStyle = g;
-  ctx.fillRect(0, seaY, view.w, view.h - seaY + 4);
+  if (seaY < view.h) ctx.fillRect(0, Math.max(0, seaY), view.w, view.h - Math.max(0, seaY) + 4);
   ctx.strokeStyle = "rgba(255,255,255,.75)"; ctx.lineWidth = 3;
   ctx.beginPath();
   for (let x = 0; x <= view.w; x += 24) {
@@ -86,7 +92,7 @@ function drawWater(ctx, cam, view, t) {
 
 function drawRoad(ctx, cam, pts, width) {
   ctx.lineCap = "round"; ctx.lineJoin = "round";
-  for (const [w, style] of [[width + 10, "rgba(120,86,50,.55)"], [width, "#d9b77c"], [4, "rgba(255,244,214,.8)"]]) {
+  for (const [w, style] of [[width + 10, "rgba(120,86,50,.55)"], [width, "#d9b77c"], [1.2, "rgba(245,218,175,.38)"]]) {
     ctx.strokeStyle = style; ctx.lineWidth = w;
     ctx.beginPath();
     pts.forEach(([x, y], i) => i === 0 ? ctx.moveTo(x - cam.x, y - cam.y) : ctx.lineTo(x - cam.x, y - cam.y));
@@ -119,46 +125,14 @@ function drawScatter(ctx, cam, view, t) {
   for (const [x, y, r] of ROCKS) {
     if (!onScreen(x, y, cam, view, 60)) continue;
     const s = 10 + r * 22;
-    ctx.fillStyle = "rgba(0,0,0,.18)";
-    ctx.beginPath(); ctx.ellipse(x - cam.x + 4, y - cam.y + s * 0.55, s, s * 0.35, 0, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = r > 0.5 ? "#8d99ae" : "#77879c";
-    ctx.beginPath();
-    ctx.moveTo(x - cam.x - s, y - cam.y + s * 0.5);
-    ctx.lineTo(x - cam.x - s * 0.3, y - cam.y - s * 0.7);
-    ctx.lineTo(x - cam.x + s * 0.6, y - cam.y - s * 0.4);
-    ctx.lineTo(x - cam.x + s, y - cam.y + s * 0.5);
-    ctx.closePath(); ctx.fill();
+    paintStones(ctx, x - cam.x, y - cam.y, s, r);
   }
   const sorted = TREES.filter(([x, y]) => onScreen(x, y, cam, view, 90)).sort((a, b) => a[1] - b[1]);
   for (const [x, y, r] of sorted) drawTree(ctx, x - cam.x, y - cam.y, r, biomeAt(x, y).id, t);
 }
 
 export function drawTree(ctx, x, y, r, biome, t) {
-  const s = 0.75 + r * 0.8;
-  ctx.fillStyle = "rgba(0,0,0,.20)";
-  ctx.beginPath(); ctx.ellipse(x + 8 * s, y + 4, 26 * s, 9 * s, 0, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = "#6b4a2f";
-  ctx.fillRect(x - 3 * s, y - 16 * s, 6 * s, 18 * s);
-  if (biome === "dunes") { // palm
-    ctx.strokeStyle = "#2e8b57"; ctx.lineWidth = 4 * s; ctx.lineCap = "round";
-    for (let i = 0; i < 6; i++) {
-      const a = i / 6 * Math.PI * 2 + Math.sin(t / 900 + r * 9) * 0.05;
-      ctx.beginPath(); ctx.moveTo(x, y - 18 * s);
-      ctx.quadraticCurveTo(x + Math.cos(a) * 22 * s, y - 34 * s, x + Math.cos(a) * 36 * s, y - 20 * s + Math.sin(a) * 8 * s);
-      ctx.stroke();
-    }
-    return;
-  }
-  const layers = biome === "snow" ? ["#dcecf5", "#bcd6e6", "#9fc2d8"] : ["#1f5c38", "#2b7347", "#379457"];
-  layers.forEach((c, i) => {
-    const w = (34 - i * 8) * s, top = y - (30 + i * 20) * s;
-    ctx.fillStyle = c;
-    ctx.beginPath();
-    ctx.moveTo(x - w, y - 10 * s - i * 14 * s);
-    ctx.lineTo(x, top);
-    ctx.lineTo(x + w, y - 10 * s - i * 14 * s);
-    ctx.closePath(); ctx.fill();
-  });
+  paintConifer(ctx, x, y, r, biome, t);
 }
 
 export function drawHouse(ctx, x, y, roof) {
@@ -193,7 +167,7 @@ function drawLandmark(ctx, lm, cam, t, state) {
   else if (lm.kind === "market") drawMarket(ctx, t);
   else if (lm.kind === "village") drawWell(ctx, t);
   ctx.restore();
-  label(ctx, `${lm.icon} ${lm.name}`, x, y - 96, "#ffffff", 17, true);
+  label(ctx, `${lm.icon} ${lm.name}`, x, y - (lm.kind === "village" ? 148 : 96), "#ffffff", 17, true);
 }
 
 function drawLighthouse(ctx, t, lit) {
@@ -439,9 +413,7 @@ function drawRouteToObjective(ctx, cam, state, t) {
   ctx.restore();
 }
 
-function drawDayTint(ctx, view, phase) {
-  const dusk = Math.max(0, Math.sin(phase * Math.PI * 2)) * 0.16;
-  if (dusk > 0.01) { ctx.fillStyle = `rgba(70,40,110,${dusk})`; ctx.fillRect(0, 0, view.w, view.h); }
+function drawVignette(ctx, view) {
   const g = ctx.createRadialGradient(view.w / 2, view.h / 2, view.h * 0.45, view.w / 2, view.h / 2, view.h * 0.95);
   g.addColorStop(0, "rgba(0,0,0,0)"); g.addColorStop(1, "rgba(10,18,38,.28)");
   ctx.fillStyle = g; ctx.fillRect(0, 0, view.w, view.h);
