@@ -1,67 +1,185 @@
+// Waybill checkpoints: a validated snapshot of the journey in local storage.
 import { WORLD, QUESTS, LANDMARKS } from "./world.js";
 import { POSTS } from "./travel-motion.js";
 
-export const CHECKPOINT_KEY="tideglass-reach:waybill:v1";
-const n=(x,min,max)=>Number.isFinite(x)&&x>=min&&x<=max;
-const integer=(x,min,max)=>Number.isInteger(x)&&n(x,min,max);
-const position=v=>v&&n(v.x,0,WORLD.w)&&n(v.y,0,WORLD.h);
-const vehicle=v=>position(v)&&Number.isFinite(v.angle);
-const ids=(xs,allowed)=>Array.isArray(xs)&&xs.length<=allowed.length&&new Set(xs).size===xs.length&&xs.every(x=>allowed.includes(x));
-const parts=new Map();
+export const CHECKPOINT_KEY = "tideglass-reach:waybill:v1";
+
+function withinRange(value, low, high) {
+  return Number.isFinite(value) && value >= low && value <= high;
+}
+
+function wholeWithin(value, low, high) {
+  return Number.isInteger(value) && withinRange(value, low, high);
+}
+
+function placedInWorld(point) {
+  return Boolean(point) && withinRange(point.x, 0, WORLD.w) && withinRange(point.y, 0, WORLD.h);
+}
+
+function placedVehicle(entry) {
+  return placedInWorld(entry) && Number.isFinite(entry.angle);
+}
+
+function idListValid(ids, allowed) {
+  if (!Array.isArray(ids)) return false;
+  if (ids.length > allowed.length) return false;
+  if (new Set(ids).size !== ids.length) return false;
+  return ids.every((id) => allowed.includes(id));
+}
+
+const registeredParts = new Map();
+
 // Independent extensions may opt in. Each decoder validates and builds a
-// patch *before* any live mutation; apply must be a simple assignment.
+// patch before any live mutation happens; apply is a plain assignment.
 export function registerCheckpointPart(key, encode, decode, apply, optional = false) {
-  if (!/^[a-z][a-z0-9-]{0,40}$/.test(key)||parts.has(key)) throw Error("Duplicate/invalid checkpoint key");
-  parts.set(key,{encode,decode,apply,optional:optional===true});
-}
-export function snapshot(s) {
-  const p=s.player;
-  return {version:1, p:{x:p.x,y:p.y,hp:p.hp,stamina:p.stamina,coins:p.coins,facing:p.facing,
-    riding:p.inVehicle?"cart":p.inBoat?"boat":"foot"}, cart:{x:s.cart.x,y:s.cart.y,angle:s.cart.angle},
-    boat:{x:s.boat.x,y:s.boat.y,angle:s.boat.angle},quest:s.questIndex, taken:s.shards.filter(x=>x.taken).map(x=>x.id),
-    enemies:s.enemies.map(e=>({kind:e.kind,x:e.x,y:e.y,hp:e.hp})),discovered:[...s.discovered],
-    masts:[...s.travel.seen],trips:s.travel.trips,day:s.dayPhase,
-    parts:Object.fromEntries([...parts].map(([k,part])=>[k,part.encode(s)]))};
-}
-export function restore(s, d) {
-  const p=d?.p;
-  if (!d || d.version!==1 || !position(p)||!n(p.hp,0,s.player.maxHp)||!n(p.stamina,0,100)||
-    !integer(p.coins,0,1e9)||![1,-1].includes(p.facing)||!["cart","boat","foot"].includes(p.riding)||
-    !vehicle(d.cart)||!vehicle(d.boat)||!integer(d.quest,0,QUESTS.length)||!n(d.day,0,1)||
-    !ids(d.taken,s.shards.map(x=>x.id))||!ids(d.discovered,LANDMARKS.map(x=>x.id))||
-    !ids(d.masts,POSTS.map(x=>x.id))||!integer(d.trips,0,1e9)||!Array.isArray(d.enemies)||
-    d.enemies.length!==s.enemies.length||!d.enemies.every((e,i)=>position(e)&&e.kind===s.enemies[i].kind&&n(e.hp,-999,s.enemies[i].maxHp))||
-    !d.parts||typeof d.parts!=="object"||Array.isArray(d.parts)) throw Error("Invalid checkpoint");
-  const patches=[];
-  for(const [key,part] of parts) {
-    if (!(key in d.parts) && !part.optional) throw Error("Checkpoint from a different set of expansions");
-    const patch=part.decode(s,d.parts[key]); if(patch==null)throw Error("Invalid expansion: "+key); patches.push([part,patch]);
+  const keyLooksRight = /^[a-z][a-z0-9-]{0,40}$/.test(key);
+  if (!keyLooksRight || registeredParts.has(key)) {
+    throw Error("Duplicate/invalid checkpoint key");
   }
-  if(Object.keys(d.parts).some(key=>!parts.has(key))) throw Error("Missing expansion");
-  const {riding,...person}=p;
-  // Only whitelisted fields reach live game objects (no assignments from raw
-  // JSON, even if the browser storage was manually edited).
-  Object.assign(s.player,{x:person.x,y:person.y,hp:person.hp,stamina:person.stamina,coins:person.coins,
-    facing:person.facing,inVehicle:riding==="cart",inBoat:riding==="boat",vx:0,vy:0});
-  for(const key of ["cart","boat"]) Object.assign(s[key],{x:d[key].x,y:d[key].y,angle:d[key].angle,speed:0});
-  for(let i=0;i<s.enemies.length;i++) Object.assign(s.enemies[i],{x:d.enemies[i].x,y:d.enemies[i].y,hp:d.enemies[i].hp});
-  const taken=new Set(d.taken); for(const shard of s.shards)shard.taken=taken.has(shard.id);
-  s.collected=taken.size;s.discovered=new Set(d.discovered);s.questIndex=d.quest;s.dayPhase=d.day;
-  s.won=s.lit=d.quest===QUESTS.length;s.travel.seen=new Set(d.masts);s.travel.trips=d.trips;
-  s.travel.flight=null;s.showMap=false;s.showQuests=false;s.dialogue=null;
-  for(const [part,patch] of patches) part.apply(s,patch);
+  registeredParts.set(key, { encode, decode, apply, optional: optional === true });
 }
-export function checkpoint(s, load, storageProvider = () => window.localStorage) {
+
+function ridingMode(player) {
+  if (player.inVehicle) return "cart";
+  if (player.inBoat) return "boat";
+  return "foot";
+}
+
+export function snapshot(state) {
+  const hero = state.player;
+  const encodedParts = {};
+  for (const [key, part] of registeredParts) {
+    encodedParts[key] = part.encode(state);
+  }
+  return {
+    version: 1,
+    p: {
+      x: hero.x,
+      y: hero.y,
+      hp: hero.hp,
+      stamina: hero.stamina,
+      coins: hero.coins,
+      facing: hero.facing,
+      riding: ridingMode(hero),
+    },
+    cart: { x: state.cart.x, y: state.cart.y, angle: state.cart.angle },
+    boat: { x: state.boat.x, y: state.boat.y, angle: state.boat.angle },
+    quest: state.questIndex,
+    taken: state.shards.filter((shard) => shard.taken).map((shard) => shard.id),
+    enemies: state.enemies.map((foe) => ({ kind: foe.kind, x: foe.x, y: foe.y, hp: foe.hp })),
+    discovered: [...state.discovered],
+    masts: [...state.travel.seen],
+    trips: state.travel.trips,
+    day: state.dayPhase,
+    parts: encodedParts,
+  };
+}
+
+function coreFieldsValid(state, data) {
+  if (!data || data.version !== 1) return false;
+  const person = data.p;
+  if (!placedInWorld(person)) return false;
+  if (!withinRange(person.hp, 0, state.player.maxHp)) return false;
+  if (!withinRange(person.stamina, 0, 100)) return false;
+  if (!wholeWithin(person.coins, 0, 1e9)) return false;
+  if (![1, -1].includes(person.facing)) return false;
+  if (!["cart", "boat", "foot"].includes(person.riding)) return false;
+  if (!placedVehicle(data.cart) || !placedVehicle(data.boat)) return false;
+  if (!wholeWithin(data.quest, 0, QUESTS.length)) return false;
+  if (!withinRange(data.day, 0, 1)) return false;
+  if (!idListValid(data.taken, state.shards.map((shard) => shard.id))) return false;
+  if (!idListValid(data.discovered, LANDMARKS.map((mark) => mark.id))) return false;
+  if (!idListValid(data.masts, POSTS.map((post) => post.id))) return false;
+  if (!wholeWithin(data.trips, 0, 1e9)) return false;
+  if (!Array.isArray(data.enemies)) return false;
+  if (data.enemies.length !== state.enemies.length) return false;
+  const foesMatch = data.enemies.every((saved, index) => {
+    const live = state.enemies[index];
+    return placedInWorld(saved) && saved.kind === live.kind && withinRange(saved.hp, -999, live.maxHp);
+  });
+  if (!foesMatch) return false;
+  if (!data.parts || typeof data.parts !== "object" || Array.isArray(data.parts)) return false;
+  return true;
+}
+
+function decodeParts(state, data) {
+  const patches = [];
+  for (const [key, part] of registeredParts) {
+    if (!(key in data.parts) && !part.optional) {
+      throw Error("Checkpoint from a different set of expansions");
+    }
+    const patch = part.decode(state, data.parts[key]);
+    if (patch == null) throw Error("Invalid expansion: " + key);
+    patches.push([part, patch]);
+  }
+  const unknownPart = Object.keys(data.parts).some((key) => !registeredParts.has(key));
+  if (unknownPart) throw Error("Missing expansion");
+  return patches;
+}
+
+export function restore(state, data) {
+  if (!coreFieldsValid(state, data)) throw Error("Invalid checkpoint");
+  const patches = decodeParts(state, data);
+  const person = data.p;
+
+  // Only whitelisted fields reach live game objects, never raw JSON, even
+  // if somebody hand-edited the browser storage.
+  Object.assign(state.player, {
+    x: person.x,
+    y: person.y,
+    hp: person.hp,
+    stamina: person.stamina,
+    coins: person.coins,
+    facing: person.facing,
+    inVehicle: person.riding === "cart",
+    inBoat: person.riding === "boat",
+    vx: 0,
+    vy: 0,
+  });
+  for (const vessel of ["cart", "boat"]) {
+    Object.assign(state[vessel], {
+      x: data[vessel].x,
+      y: data[vessel].y,
+      angle: data[vessel].angle,
+      speed: 0,
+    });
+  }
+  state.enemies.forEach((foe, index) => {
+    Object.assign(foe, { x: data.enemies[index].x, y: data.enemies[index].y, hp: data.enemies[index].hp });
+  });
+  const takenIds = new Set(data.taken);
+  for (const shard of state.shards) shard.taken = takenIds.has(shard.id);
+  state.collected = takenIds.size;
+  state.discovered = new Set(data.discovered);
+  state.questIndex = data.quest;
+  state.dayPhase = data.day;
+  state.won = data.quest === QUESTS.length;
+  state.lit = state.won;
+  state.travel.seen = new Set(data.masts);
+  state.travel.trips = data.trips;
+  state.travel.flight = null;
+  state.showMap = false;
+  state.showQuests = false;
+  state.dialogue = null;
+  for (const [part, patch] of patches) part.apply(state, patch);
+}
+
+export function checkpoint(state, load, storageProvider = () => window.localStorage) {
   try {
-    const store=storageProvider();
+    const store = storageProvider();
     if (load) {
-      const raw=store.getItem(CHECKPOINT_KEY);
-      if (!raw) return {ok:false,text:"No saved waybill in this browser."};
-      if (raw.length>1000000) throw Error("Invalid checkpoint");
-      restore(s,JSON.parse(raw));
-    } else store.setItem(CHECKPOINT_KEY,JSON.stringify(snapshot(s)));
-    return {ok:true,text:load?"Journey restored.":"Journey saved on this device."};
+      const raw = store.getItem(CHECKPOINT_KEY);
+      if (!raw) return { ok: false, text: "No saved waybill in this browser." };
+      if (raw.length > 1000000) throw Error("Invalid checkpoint");
+      restore(state, JSON.parse(raw));
+      return { ok: true, text: "Journey restored." };
+    }
+    store.setItem(CHECKPOINT_KEY, JSON.stringify(snapshot(state)));
+    return { ok: true, text: "Journey saved on this device." };
   } catch {
-    return {ok:false,text:load?"Cannot load: storage unavailable or save incompatible.":"Storage unavailable; you can still play."};
+    const text = load
+      ? "Cannot load: storage unavailable or save incompatible."
+      : "Storage unavailable; you can still play.";
+    return { ok: false, text };
   }
 }

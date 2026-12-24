@@ -1,13 +1,12 @@
 import { inWater, seededRandom } from "./world.js";
 
-// Chance encounters: small optional incidents that appear near the player
-// while exploring, independent of the main lighthouse quest chain.
+// Chance encounters: brief optional incidents that surface near the player
+// between beats of the lighthouse quest chain.
 //
-// Three kinds exist. Salvage scatters three tide crates to open with G.
-// Escort asks the player to walk beside a stalled courier cart. Survey
-// asks the player to stand inside a glowing ring and read the afterglow.
-// Each incident is time-boxed; finishing pays coins, letting it lapse just
-// puts the system on cooldown before the next one can appear.
+// Salvage scatters three tide crates opened with G. Escort asks the player
+// to keep pace with a stalled courier cart. Survey asks for a quiet stand
+// inside a glowing ring. Every incident runs on a clock; finishing pays
+// coins, while letting one lapse only starts a cooldown.
 
 export const ENCOUNTER_SITES = [
   { id: "harbor-flotsam", kind: "salvage", x: 445, y: 2162, place: "Saltshore strand" },
@@ -42,30 +41,25 @@ export const INCIDENTS = {
   },
 };
 
-const ESCORT_MS = 8000;
-const SURVEY_MS = 2800;
-const NOTICE_MS = 4300;
-const FIRST_COOLDOWN_MS = 2600;
-const SPAWN_RADIUS = 320;
-const INTERACT_RADIUS = 64;
-const ESCORT_RADIUS = 118;
-const SURVEY_RADIUS = 32;
-const CRATE_OFFSETS = [[-67, 37], [0, 0], [82, 28]];
+const ESCORT_TOTAL = 8000;
+const SURVEY_TOTAL = 2800;
+const NOTICE_SPAN = 4300;
+const OPENING_WAIT = 2600;
+const SPAWN_RANGE = 320;
+const REACH = 64;
+const ESCORT_RANGE = 118;
+const SURVEY_RANGE = 32;
+const CRATES = [[-67, 37], [0, 0], [82, 28]];
 
-function clamp(value, low, high) {
-  return Math.max(low, Math.min(value, high));
-}
-
-function distance(a, b) {
-  return Math.hypot(a.x - b.x, a.y - b.y);
-}
+const capped = (n, lo, hi) => Math.max(lo, Math.min(n, hi));
+const gap = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 
 export function newEncounters(seed = 0xc0a57) {
   return {
     seed: seed >>> 0,
     serial: 0,
     completed: 0,
-    cooldown: FIRST_COOLDOWN_MS,
+    cooldown: OPENING_WAIT,
     lastSite: null,
     active: null,
     notice: "",
@@ -73,116 +67,109 @@ export function newEncounters(seed = 0xc0a57) {
   };
 }
 
-function announce(log, message) {
-  log.notice = message;
-  log.noticeMs = NOTICE_MS;
+function post(log, text) {
+  log.notice = text;
+  log.noticeMs = NOTICE_SPAN;
 }
 
-// Encounters freeze while another system owns the player: travelling,
-// reading the map or quest log, sailing, driving, or fighting.
-function isBlocked(state) {
-  return Boolean(
-    state.travel?.open
-    || state.travel?.flight
-    || state.showMap
-    || state.showQuests
-    || state.player.inBoat
-    || state.player.inVehicle
-    || state.combat?.danger,
-  );
-}
+// Incidents hold still whenever something else owns the player: travel,
+// map or quest overlays, sailing, driving, or a fight in progress.
+const frozen = (state) => Boolean(
+  state.travel?.open
+  || state.travel?.flight
+  || state.showMap
+  || state.showQuests
+  || state.player.inBoat
+  || state.player.inVehicle
+  || state.combat?.danger,
+);
 
 export function encounterSite(active) {
   if (!active) return null;
   return ENCOUNTER_SITES.find((site) => site.id === active.site) ?? null;
 }
 
-function startIncident(site, serial) {
-  return {
-    site: site.id,
-    id: serial,
-    left: INCIDENTS[site.kind].span,
-    progress: 0,
-    mask: 0,
-    started: false,
-  };
+export function bitCount(mask) {
+  let total = 0;
+  for (const bit of [1, 2, 4]) if (mask & bit) total += 1;
+  return total;
 }
 
-function cooldownAfter(log, succeeded) {
-  const random = seededRandom(`${log.seed}/wait/${log.serial}`);
-  const base = succeeded ? 52000 : 32000;
-  return base + Math.floor(random() * 24000);
+function restAfter(log, succeeded) {
+  const roll = seededRandom(`${log.seed}/wait/${log.serial}`);
+  return (succeeded ? 52000 : 32000) + Math.floor(roll() * 24000);
 }
 
-function finishIncident(state, succeeded) {
+function closeIncident(state, succeeded) {
   const log = state.encounters;
   const site = encounterSite(log.active);
   if (!log.active || !site) return;
   log.active = null;
   log.lastSite = site.id;
-  log.cooldown = cooldownAfter(log, succeeded);
-  if (succeeded) {
-    const { title, reward } = INCIDENTS[site.kind];
-    log.completed += 1;
-    state.player.coins += reward;
-    announce(log, `${title} complete  +${reward} coins`);
-  } else {
-    announce(log, "The opportunity has passed. The Reach keeps moving.");
+  log.cooldown = restAfter(log, succeeded);
+  if (!succeeded) {
+    post(log, "The opportunity has passed. The Reach keeps moving.");
+    return;
   }
+  const { title, reward } = INCIDENTS[site.kind];
+  log.completed += 1;
+  state.player.coins += reward;
+  post(log, `${title} complete  +${reward} coins`);
 }
 
-// World positions the player interacts with for the active incident.
-// Salvage exposes all three crates (opened ones flagged), escort exposes
-// the cart's current position along its route, survey the stone itself.
+// Interaction points for the live incident. Salvage lists every crate with
+// opened ones flagged shut, escort tracks the cart along its route, and
+// survey points at the fallen stone itself.
 export function eventTargets(active) {
   const site = encounterSite(active);
   if (!site) return [];
 
-  if (site.kind === "salvage") {
-    return CRATE_OFFSETS.map(([dx, dy], index) => ({
-      x: site.x + dx,
-      y: site.y + dy,
-      id: index,
-      open: !(active.mask & (1 << index)),
-    }));
+  switch (site.kind) {
+    case "salvage":
+      return CRATES.map(([dx, dy], index) => ({
+        x: site.x + dx,
+        y: site.y + dy,
+        id: index,
+        open: !(active.mask & (1 << index)),
+      }));
+    case "escort": {
+      const fraction = capped(active.progress / ESCORT_TOTAL, 0, 1);
+      return [{
+        x: site.x + fraction * site.dx,
+        y: site.y + fraction * site.dy,
+        id: 0,
+        open: true,
+      }];
+    }
+    default:
+      return [{ x: site.x, y: site.y, id: 0, open: true }];
   }
-
-  if (site.kind === "escort") {
-    const travelled = clamp(active.progress / ESCORT_MS, 0, 1);
-    return [{
-      x: site.x + travelled * site.dx,
-      y: site.y + travelled * site.dy,
-      id: 0,
-      open: true,
-    }];
-  }
-
-  return [{ x: site.x, y: site.y, id: 0, open: true }];
 }
 
-function maybeSpawn(state) {
+function trySpawn(state) {
   const log = state.encounters;
-  const player = state.player;
-  const nearby = ENCOUNTER_SITES.filter(
-    (site) => distance(site, player) < SPAWN_RADIUS && !inWater(site.x, site.y),
+  const near = ENCOUNTER_SITES.filter(
+    (site) => gap(site, state.player) < SPAWN_RANGE && !inWater(site.x, site.y),
   );
-  if (nearby.length === 0) return;
+  if (near.length === 0) return;
 
-  // Avoid repeating the previous site when another option is in range.
-  const options = nearby.length > 1
-    ? nearby.filter((site) => site.id !== log.lastSite)
-    : nearby;
-  const random = seededRandom(`${log.seed}/incident/${log.serial + 1}`);
+  // Prefer somewhere new when more than one site is in range.
+  const pool = near.length > 1 ? near.filter((site) => site.id !== log.lastSite) : near;
+  const roll = seededRandom(`${log.seed}/incident/${log.serial + 1}`);
   log.serial += 1;
-  const site = options[Math.floor(random() * options.length)];
-  log.active = startIncident(site, log.serial);
-  announce(
-    log,
-    `Chance encounter: ${INCIDENTS[site.kind].title}. Follow the green marker.`,
-  );
+  const site = pool[Math.floor(roll() * pool.length)];
+  log.active = {
+    site: site.id,
+    id: log.serial,
+    left: INCIDENTS[site.kind].span,
+    progress: 0,
+    mask: 0,
+    started: false,
+  };
+  post(log, `Chance encounter: ${INCIDENTS[site.kind].title}. Follow the green marker.`);
 }
 
-function tickActive(state, dt) {
+function advanceActive(state, dt) {
   const log = state.encounters;
   const active = log.active;
   const site = encounterSite(active);
@@ -190,51 +177,51 @@ function tickActive(state, dt) {
 
   active.left = Math.max(0, active.left - dt);
   if (active.left === 0) {
-    finishIncident(state, false);
+    closeIncident(state, false);
     return;
   }
+  if (!active.started) return;
 
   const target = eventTargets(active)[0];
+  const range = gap(player, target);
 
-  if (site.kind === "escort" && active.started) {
-    if (distance(player, target) <= ESCORT_RADIUS) {
-      active.progress = Math.min(ESCORT_MS, active.progress + dt);
-      if (active.progress >= ESCORT_MS) finishIncident(state, true);
-    }
+  if (site.kind === "escort") {
+    if (range > ESCORT_RANGE) return;
+    active.progress = Math.min(ESCORT_TOTAL, active.progress + dt);
+    if (active.progress >= ESCORT_TOTAL) closeIncident(state, true);
     return;
   }
 
-  if (site.kind === "survey" && active.started) {
-    if (distance(player, target) > SURVEY_RADIUS) {
-      active.started = false;
-      active.progress = 0;
-      announce(log, "Alignment slipped. Return to the glowing stone and press G.");
-    } else {
-      active.progress = Math.min(SURVEY_MS, active.progress + dt);
-      if (active.progress >= SURVEY_MS) finishIncident(state, true);
-    }
+  if (site.kind !== "survey") return;
+  if (range > SURVEY_RANGE) {
+    active.started = false;
+    active.progress = 0;
+    post(log, "Alignment slipped. Return to the glowing stone and press G.");
+    return;
   }
+  active.progress = Math.min(SURVEY_TOTAL, active.progress + dt);
+  if (active.progress >= SURVEY_TOTAL) closeIncident(state, true);
 }
 
 export function tickEncounters(state, dt, paused = false) {
-  if (paused || isBlocked(state)) return;
+  if (paused || frozen(state)) return;
   if (!Number.isFinite(dt) || dt <= 0) return;
 
   const log = state.encounters;
   log.noticeMs = Math.max(0, log.noticeMs - dt);
 
-  if (!log.active) {
-    log.cooldown = Math.max(0, log.cooldown - dt);
-    if (log.cooldown === 0) maybeSpawn(state);
+  if (log.active) {
+    advanceActive(state, dt);
     return;
   }
-  tickActive(state, dt);
+  log.cooldown = Math.max(0, log.cooldown - dt);
+  if (log.cooldown === 0) trySpawn(state);
 }
 
-// G is the single interaction key. It opens one crate at a time, starts an
-// escort, or begins a survey reading, depending on the incident kind.
+// G does everything here: pry one crate, set the cart rolling, or begin a
+// survey reading, depending on which incident is live.
 export function encounterKey(state, key) {
-  if (key !== "g" || isBlocked(state)) return false;
+  if (key !== "g" || frozen(state)) return false;
   const log = state.encounters;
   const active = log.active;
   if (!active) return false;
@@ -243,58 +230,51 @@ export function encounterKey(state, key) {
 
   const player = state.player;
   const reachable = eventTargets(active)
-    .filter((target) => target.open && distance(target, player) <= INTERACT_RADIUS)
-    .sort((a, b) => distance(a, player) - distance(b, player));
+    .filter((target) => target.open && gap(target, player) <= REACH)
+    .sort((a, b) => gap(a, player) - gap(b, player));
 
   if (reachable.length === 0) {
-    announce(log, "Approach the green encounter marker before using G.");
+    post(log, "Approach the green encounter marker before using G.");
     return true;
   }
 
   if (site.kind === "salvage") {
-    active.mask |= (1 << reachable[0].id);
+    active.mask |= 1 << reachable[0].id;
     if (active.mask === 7) {
-      finishIncident(state, true);
+      closeIncident(state, true);
     } else {
       const remaining = 3 - bitCount(active.mask);
-      announce(log, `Crate safe. Save the remaining ${remaining} before the tide turns.`);
+      post(log, `Crate safe. Save the remaining ${remaining} before the tide turns.`);
     }
   } else if (site.kind === "escort") {
     if (active.started) {
-      announce(log, "Keep the cart company until its destination.");
+      post(log, "Keep the cart company until its destination.");
     } else {
       active.started = true;
-      announce(log, "Escort underway. Stay within the green ring.");
+      post(log, "Escort underway. Stay within the green ring.");
     }
-  } else if (distance(player, reachable[0]) <= SURVEY_RADIUS) {
+  } else if (gap(player, reachable[0]) <= SURVEY_RANGE) {
     if (!active.started) {
       active.started = true;
       active.progress = 0;
-      announce(log, "Read the afterglow: stay inside the small ring.");
+      post(log, "Read the afterglow: stay inside the small ring.");
     }
   } else {
-    announce(log, "Step into the small survey ring and press G.");
+    post(log, "Step into the small survey ring and press G.");
   }
   return true;
-}
-
-export function bitCount(mask) {
-  return Number(Boolean(mask & 1))
-    + Number(Boolean(mask & 2))
-    + Number(Boolean(mask & 4));
 }
 
 export function incidentProgress(active) {
   const site = encounterSite(active);
   if (!site) return 0;
   if (site.kind === "salvage") return bitCount(active.mask) / 3;
-  if (site.kind === "escort") return active.progress / ESCORT_MS;
-  return active.progress / SURVEY_MS;
+  return active.progress / (site.kind === "escort" ? ESCORT_TOTAL : SURVEY_TOTAL);
 }
 
-// Checkpoint encoding. The whole incident state travels with the coins in
-// the same local save, so a partly collected or already paid event can
-// never be replayed after reloading.
+// Checkpoint encoding. Incident state rides in the same local save as the
+// coins, so a half-collected or already-paid event can never replay after
+// a reload.
 export function encodeEncounters(state) {
   const log = state.encounters || newEncounters();
   return {
@@ -307,36 +287,33 @@ export function encodeEncounters(state) {
   };
 }
 
-function numberBetween(value, low, high) {
-  return Number.isFinite(value) && value >= low && value <= high;
-}
+const within = (value, lo, hi) => Number.isFinite(value) && value >= lo && value <= hi;
+const wholeWithin = (value, lo, hi) => Number.isSafeInteger(value) && within(value, lo, hi);
 
-function wholeBetween(value, low, high) {
-  return Number.isSafeInteger(value) && numberBetween(value, low, high);
-}
-
-function parseActive(active, serial, completed, cooldown) {
+function reviveActive(active, serial, completed, cooldown) {
   const site = encounterSite(active);
   if (!active || !site) return null;
-  const limit = site.kind === "escort" ? ESCORT_MS : SURVEY_MS;
-  const shapeOk = active.id === serial
+  const limit = site.kind === "escort" ? ESCORT_TOTAL : SURVEY_TOTAL;
+
+  const plausible = active.id === serial
     && serial >= 1
     && completed < serial
-    && numberBetween(active.left, 0, INCIDENTS[site.kind].span)
+    && within(active.left, 0, INCIDENTS[site.kind].span)
     && active.left !== 0
     && typeof active.started === "boolean"
-    && wholeBetween(active.mask, 0, 6)
-    && numberBetween(active.progress, 0, limit)
+    && wholeWithin(active.mask, 0, 6)
+    && within(active.progress, 0, limit)
     && cooldown === 0;
-  if (!shapeOk) return null;
+  if (!plausible) return null;
 
   if (site.kind === "salvage") {
     if (active.started || active.progress !== 0) return null;
-  } else {
-    const inconsistent = active.mask !== 0
-      || (!active.started && active.progress !== 0)
-      || active.progress >= limit;
-    if (inconsistent) return null;
+  } else if (
+    active.mask !== 0
+    || (!active.started && active.progress !== 0)
+    || active.progress >= limit
+  ) {
+    return null;
   }
 
   return {
@@ -354,27 +331,17 @@ export function decodeEncounters(_state, data) {
   if (!data || typeof data !== "object" || Array.isArray(data)) return null;
 
   const { seed, serial, completed, cooldown, lastSite, active } = data;
-  const headerOk = wholeBetween(seed, 0, 0xffffffff)
-    && wholeBetween(serial, 0, 1e9)
-    && wholeBetween(completed, 0, serial)
-    && numberBetween(cooldown, 0, 76000)
+  const headerOk = wholeWithin(seed, 0, 0xffffffff)
+    && wholeWithin(serial, 0, 1e9)
+    && wholeWithin(completed, 0, serial)
+    && within(cooldown, 0, 76000)
     && (lastSite === null || ENCOUNTER_SITES.some((site) => site.id === lastSite));
   if (!headerOk) return null;
 
-  let parsed = null;
-  if (active !== null) {
-    parsed = parseActive(active, serial, completed, cooldown);
-    if (!parsed) return null;
-  }
+  const parsed = active === null ? null : reviveActive(active, serial, completed, cooldown);
+  if (active !== null && !parsed) return null;
 
-  return {
-    ...newEncounters(seed),
-    serial,
-    completed,
-    cooldown,
-    lastSite,
-    active: parsed,
-  };
+  return { ...newEncounters(seed), serial, completed, cooldown, lastSite, active: parsed };
 }
 
 export function applyEncounters(state, patch) {

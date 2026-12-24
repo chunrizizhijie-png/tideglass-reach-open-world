@@ -2,54 +2,58 @@ import { WORLD } from "./world.js";
 import { POSTS, startFlight, stepFlight, nearbyPost } from "./travel-motion.js";
 import { checkpoint } from "./travel-checkpoint.js";
 
-// Windpost travel presentation: the masts standing in the world, the
-// sailwing the player rides between them, and the courier route book
-// overlay. Flight physics and checkpoint saving live in the sibling
-// modules; this file owns input routing and drawing only.
+// Windpost presentation: the masts standing in the world, the sailwing the
+// player rides between them, and the courier route-book overlay. Flight
+// motion and checkpoint saving live in the sibling modules; this file owns
+// input routing and drawing only.
 
-const PALETTE = {
-  ink: "#122535",
-  cream: "#fff1cb",
-  teal: "#7fe8d3",
-  ochre: "#f9bc77",
-  mastWood: "#553a2c",
-  braceWood: "#795331",
-  pennant: "#e68a56",
-  unlitDiamond: "#a9b3ab",
-  shadow: "rgba(14,32,38,.23)",
-  flightShadow: "rgba(14,32,38,.24)",
-};
+const INK = "#122535";
+const CREAM = "#fff1cb";
+const TEAL = "#7fe8d3";
+const OCHRE = "#f9bc77";
+const MAST = "#553a2c";
+const BRACE = "#795331";
+const PENNANT = "#e68a56";
+const UNLIT = "#a9b3ab";
 
-function strokePath(ctx, points, color, width) {
+// Trace a polyline through the given points; closed shapes also fill.
+function trace(ctx, points, close) {
   ctx.beginPath();
   points.forEach(([x, y], index) => {
     if (index === 0) ctx.moveTo(x, y);
     else ctx.lineTo(x, y);
   });
+  if (close) ctx.closePath();
+}
+
+function line(ctx, points, color, width) {
+  trace(ctx, points, false);
   ctx.strokeStyle = color;
   ctx.lineWidth = width;
   ctx.stroke();
 }
 
-function fillPath(ctx, points, color) {
-  ctx.beginPath();
-  points.forEach(([x, y], index) => {
-    if (index === 0) ctx.moveTo(x, y);
-    else ctx.lineTo(x, y);
-  });
-  ctx.closePath();
+function shape(ctx, points, color) {
+  trace(ctx, points, true);
   ctx.fillStyle = color;
   ctx.fill();
 }
 
-function writeText(ctx, text, x, y, size, color = PALETTE.cream, bold = false) {
+function label(ctx, text, x, y, size, color = CREAM, bold = false) {
   ctx.fillStyle = color;
   ctx.font = `${bold ? "700" : "500"} ${size}px system-ui, sans-serif`;
   ctx.fillText(text, x, y);
 }
 
-// Consume only our keys; returning true prevents the old Space/E/mouse
-// controls from firing under the open travel ledger or while aloft.
+function ellipse(ctx, x, y, rx, ry, color) {
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+// Claim only travel keys; returning true keeps Space, E and mouse controls
+// from firing beneath the open route book or while aloft.
 export function travelInput(state, event, refresh) {
   const travel = state.travel;
   const key = event.key.toLowerCase();
@@ -76,82 +80,64 @@ export function travelInput(state, event, refresh) {
   } else if (/^[1-5]$/.test(key)) {
     travel.note = startFlight(state, Number(key) - 1);
   } else if (key === "k" || key === "l") {
-    const result = checkpoint(state, key === "l");
-    travel.note = result.text;
-    if (result.ok && key === "l") refresh();
+    const outcome = checkpoint(state, key === "l");
+    travel.note = outcome.text;
+    if (outcome.ok && key === "l") refresh();
   }
   return true;
 }
 
-function drawMast(ctx, post, screenX, screenY, state, now) {
+function mast(ctx, post, screenX, screenY, state, now) {
   ctx.save();
   ctx.translate(screenX, screenY);
 
-  // Ground shadow, tripod braces and the mast itself.
-  ctx.fillStyle = PALETTE.shadow;
-  ctx.beginPath();
-  ctx.ellipse(2, 3, 20, 5, 0, 0, Math.PI * 2);
-  ctx.fill();
-  strokePath(ctx, [[-11, 0], [0, -24], [12, 0]], PALETTE.braceWood, 4);
-  strokePath(ctx, [[0, 2], [0, -62]], PALETTE.mastWood, 5);
+  // Ground shadow, tripod braces, then the mast pole.
+  ellipse(ctx, 2, 3, 20, 5, "rgba(14,32,38,.23)");
+  line(ctx, [[-11, 0], [0, -24], [12, 0]], BRACE, 4);
+  line(ctx, [[0, 2], [0, -62]], MAST, 5);
 
-  // Pennant swaying in the wind, with a cream stitch line.
+  // Pennant stirring in the wind, cream stitching along it.
   const sway = Math.sin(now / 390 + post.x) * 3;
-  fillPath(
-    ctx,
-    [[1, -62], [24, -57 + sway], [17, -49 + sway], [1, -49]],
-    PALETTE.pennant,
-  );
-  strokePath(ctx, [[2, -57], [11, -55], [15, -53 + sway]], PALETTE.cream, 2);
+  shape(ctx, [[1, -62], [24, -57 + sway], [17, -49 + sway], [1, -49]], PENNANT);
+  line(ctx, [[2, -57], [11, -55], [15, -53 + sway]], CREAM, 2);
 
-  // Diamond marker: teal once this mast is known, grey before that.
+  // Diamond lamp: teal once this mast is known, grey before that.
   const known = state.travel.seen.has(post.id);
-  fillPath(
-    ctx,
-    [[0, -42], [7, -35], [0, -28], [-7, -35]],
-    known ? PALETTE.teal : PALETTE.unlitDiamond,
-  );
+  shape(ctx, [[0, -42], [7, -35], [0, -28], [-7, -35]], known ? TEAL : UNLIT);
 
-  const playerNear = Math.hypot(
-    state.player.x - post.x,
-    state.player.y - post.y,
-  ) < 130;
-  if (playerNear && !state.travel.flight) {
-    ctx.fillStyle = PALETTE.ink;
+  const closeBy = Math.hypot(state.player.x - post.x, state.player.y - post.y) < 130;
+  if (closeBy && !state.travel.flight) {
+    ctx.fillStyle = INK;
     ctx.beginPath();
     ctx.roundRect(-56, -89, 112, 20, 9);
     ctx.fill();
-    writeText(ctx, "T  •  Windpost", 0, -75, 12, PALETTE.teal, true);
+    label(ctx, "T  •  Windpost", 0, -75, 12, TEAL, true);
   }
 
   ctx.restore();
 }
 
-function drawSailwing(ctx, camera, state, now) {
+function sailwing(ctx, camera, state, now) {
   const flight = state.travel.flight;
   const screenX = state.player.x - camera.x;
   const screenY = state.player.y - camera.y;
-  const altitude = 5 + flight.height;
 
-  ctx.fillStyle = PALETTE.flightShadow;
-  ctx.beginPath();
-  ctx.ellipse(screenX + 7, screenY + 3, 24, 7, 0, 0, Math.PI * 2);
-  ctx.fill();
+  ellipse(ctx, screenX + 7, screenY + 3, 24, 7, "rgba(14,32,38,.24)");
 
-  ctx.translate(screenX, screenY - altitude);
+  ctx.translate(screenX, screenY - (5 + flight.height));
   ctx.rotate(flight.heading + Math.PI / 2);
   const bob = Math.sin(now / 220) * 1.4;
 
-  // Wing silhouette, then the two coloured panels and centre spine.
-  fillPath(
+  // Dark wing silhouette, two coloured panels, pale centre spine.
+  shape(
     ctx,
     [[0, -27], [-36, 15 + bob], [-10, 8], [0, 17], [10, 8], [36, 15 + bob]],
-    PALETTE.ink,
+    INK,
   );
-  fillPath(ctx, [[0, -24], [-32, 12 + bob], [-9, 5]], PALETTE.teal);
-  fillPath(ctx, [[0, -24], [32, 12 + bob], [8, 5]], PALETTE.ochre);
-  fillPath(ctx, [[0, -20], [-6, 4], [0, 12], [6, 4]], PALETTE.cream);
-  strokePath(ctx, [[-10, 8], [0, 19], [10, 8]], "#765438", 2);
+  shape(ctx, [[0, -24], [-32, 12 + bob], [-9, 5]], TEAL);
+  shape(ctx, [[0, -24], [32, 12 + bob], [8, 5]], OCHRE);
+  shape(ctx, [[0, -20], [-6, 4], [0, 12], [6, 4]], CREAM);
+  line(ctx, [[-10, 8], [0, 19], [10, 8]], "#765438", 2);
 
   ctx.fillStyle = "#d76840";
   ctx.beginPath();
@@ -167,22 +153,23 @@ export function drawTravelWorld(ctx, camera, view, state, now) {
   for (const post of POSTS) {
     const screenX = post.x - camera.x;
     const screenY = post.y - camera.y;
-    const offscreen = screenX < -80
+    const beyond = screenX < -80
       || screenX > view.w + 80
       || screenY < -10
       || screenY > view.h + 100;
-    if (offscreen) continue;
-    drawMast(ctx, post, screenX, screenY, state, now);
+    if (!beyond) mast(ctx, post, screenX, screenY, state, now);
   }
 
-  if (state.travel.flight) drawSailwing(ctx, camera, state, now);
+  if (state.travel.flight) sailwing(ctx, camera, state, now);
   ctx.restore();
 }
 
-const LEDGER = { width: 590, height: 424 };
-const ROUTE_LINKS = [[0, 1], [1, 2], [1, 3], [1, 4], [2, 3], [2, 4]];
+const BOOK = { width: 590, height: 424 };
+const ROUTES = [[0, 1], [1, 2], [1, 3], [1, 4], [2, 3], [2, 4]];
 
-function drawRouteMap(ctx, travel) {
+// Framed miniature map with dashed routes; returns the projector the row
+// painter reuses for its dots.
+function routeMap(ctx, travel) {
   ctx.strokeStyle = "#4f716e";
   ctx.beginPath();
   ctx.roundRect(22, 118, 194, 202, 9);
@@ -194,44 +181,38 @@ function drawRouteMap(ctx, travel) {
   ];
 
   ctx.setLineDash([3, 4]);
-  for (const [from, to] of ROUTE_LINKS) {
-    const bothKnown = travel.seen.has(POSTS[from].id)
-      && travel.seen.has(POSTS[to].id);
-    strokePath(
-      ctx,
-      [project(POSTS[from]), project(POSTS[to])],
-      bothKnown ? "#89b9a7" : "#355357",
-      1.5,
-    );
+  for (const [from, to] of ROUTES) {
+    const bothKnown = travel.seen.has(POSTS[from].id) && travel.seen.has(POSTS[to].id);
+    line(ctx, [project(POSTS[from]), project(POSTS[to])], bothKnown ? "#89b9a7" : "#355357", 1.5);
   }
   ctx.setLineDash([]);
 
   return project;
 }
 
-function drawLedgerRows(ctx, travel, nearest, project) {
+function ledgerRows(ctx, travel, nearest, project) {
   POSTS.forEach((post, index) => {
     const [mapX, mapY] = project(post);
     const known = travel.seen.has(post.id);
     const here = nearest?.id === post.id;
 
-    ctx.fillStyle = known ? PALETTE.teal : "#3a5058";
+    ctx.fillStyle = known ? TEAL : "#3a5058";
     ctx.beginPath();
     ctx.arc(mapX, mapY, here ? 9 : 6, 0, Math.PI * 2);
     ctx.fill();
     if (here) {
-      ctx.strokeStyle = PALETTE.cream;
+      ctx.strokeStyle = CREAM;
       ctx.lineWidth = 2;
       ctx.stroke();
     }
 
     const rowY = 142 + index * 39;
-    writeText(ctx, `0${index + 1}`, 230, rowY, 15, known ? PALETTE.ochre : "#8b9b9e", true);
-    writeText(ctx, post.name, 262, rowY, 17, known ? PALETTE.cream : "#9bafae", true);
-    const status = here ? "HERE" : known ? "BOARD" : "UNMAPPED";
-    const statusColor = here ? PALETTE.ochre : known ? PALETTE.teal : "#a4aaa5";
-    writeText(ctx, status, 483, rowY, 12, statusColor, true);
-    writeText(ctx, post.at, 262, rowY + 15, 11, "#b6c8c0");
+    const word = here ? "HERE" : known ? "BOARD" : "UNMAPPED";
+    const wordColor = here ? OCHRE : known ? TEAL : "#a4aaa5";
+    label(ctx, `0${index + 1}`, 230, rowY, 15, known ? OCHRE : "#8b9b9e", true);
+    label(ctx, post.name, 262, rowY, 17, known ? CREAM : "#9bafae", true);
+    label(ctx, word, 483, rowY, 12, wordColor, true);
+    label(ctx, post.at, 262, rowY + 15, 11, "#b6c8c0");
   });
 }
 
@@ -244,18 +225,11 @@ export function drawTravelLedger(ctx, width, height, state) {
   ctx.fillStyle = "rgba(5,16,27,.77)";
   ctx.fillRect(0, 0, width, height);
 
-  const scale = Math.min(
-    1,
-    (width - 14) / LEDGER.width,
-    (height - 14) / LEDGER.height,
-  );
-  ctx.translate(
-    (width - LEDGER.width * scale) / 2,
-    (height - LEDGER.height * scale) / 2,
-  );
+  const scale = Math.min(1, (width - 14) / BOOK.width, (height - 14) / BOOK.height);
+  ctx.translate((width - BOOK.width * scale) / 2, (height - BOOK.height * scale) / 2);
   ctx.scale(scale, scale);
 
-  ctx.fillStyle = PALETTE.ink;
+  ctx.fillStyle = INK;
   ctx.strokeStyle = "#6e9a8e";
   ctx.lineWidth = 2;
   ctx.beginPath();
@@ -264,43 +238,27 @@ export function drawTravelLedger(ctx, width, height, state) {
   ctx.stroke();
   ctx.textAlign = "left";
 
-  writeText(ctx, "REACH COURIER SERVICE    /    ROUTE BOOK 01", 23, 34, 12, PALETTE.teal, true);
-  writeText(ctx, "Windpost passage", 22, 72, 30, PALETTE.cream, true);
-  writeText(ctx, "Visit masts on foot. Return by sailwing from any known mast.", 23, 98, 15);
+  label(ctx, "REACH COURIER SERVICE    /    ROUTE BOOK 01", 23, 34, 12, TEAL, true);
+  label(ctx, "Windpost passage", 22, 72, 30, CREAM, true);
+  label(ctx, "Visit masts on foot. Return by sailwing from any known mast.", 23, 98, 15);
 
-  const project = drawRouteMap(ctx, travel);
-  drawLedgerRows(ctx, travel, nearest, project);
+  const project = routeMap(ctx, travel);
+  ledgerRows(ctx, travel, nearest, project);
 
-  writeText(
-    ctx,
-    `${travel.seen.size}/5 stamps    •    ${travel.trips} passages`,
-    28,
-    309,
-    12,
-    PALETTE.teal,
-    true,
-  );
+  label(ctx, `${travel.seen.size}/5 stamps    •    ${travel.trips} passages`, 28, 309, 12, TEAL, true);
   const hint = travel.note
     || (nearest
       ? `At ${nearest.name} • press 1–5 to board.`
       : "Away from a mast. Walk to a pennant first.");
-  writeText(ctx, hint, 23, 352, 15, PALETTE.ochre, true);
-  strokePath(ctx, [[23, 369], [567, 369]], "#47666c", 1);
-  writeText(
-    ctx,
-    "K  Save journey       L  Load journey       T / Esc  Close",
-    23,
-    399,
-    15,
-    PALETTE.cream,
-    true,
-  );
+  label(ctx, hint, 23, 352, 15, OCHRE, true);
+  line(ctx, [[23, 369], [567, 369]], "#47666c", 1);
+  label(ctx, "K  Save journey       L  Load journey       T / Esc  Close", 23, 399, 15, CREAM, true);
 
   ctx.restore();
 }
 
-// Optional art-direction poses use the same mast, sailwing and ledger
-// renderers as normal play, so screenshots show the real thing.
+// Art-direction poses reuse the ordinary mast, sailwing and ledger painters,
+// so screenshots show exactly what play shows.
 export function travelShot(state, name) {
   if (name !== "waybill" && name !== "passage") return;
   state.travel.seen = new Set(["quay", "green", "sails"]);
@@ -311,9 +269,9 @@ export function travelShot(state, name) {
 
   if (name === "waybill") {
     state.travel.open = true;
-  } else {
-    startFlight(state, 2);
-    stepFlight(state, state.travel.flight.duration * 190);
-    state.message = "A silk sail and a pouch of letters, bound for Miller's Rise.";
+    return;
   }
+  startFlight(state, 2);
+  stepFlight(state, state.travel.flight.duration * 190);
+  state.message = "A silk sail and a pouch of letters, bound for Miller's Rise.";
 }

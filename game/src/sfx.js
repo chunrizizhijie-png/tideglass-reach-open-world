@@ -1,20 +1,19 @@
-// Tideglass Reach interaction sound effects.
+// Interaction sounds for Tideglass Reach.
 //
-// Every cue is a short burst of filtered noise shaped by an envelope, so
-// footsteps and impacts sound like materials rather than beeps. There are
-// no oscillators, no sequencer, no audio files and no network requests in
-// this module; background music lives in music.js instead.
+// Each cue is filtered noise under a short envelope, so a step or a blow
+// sounds like the material involved instead of a beep. This module has no
+// oscillators, no sequencer and no assets; the score lives in music.js.
 //
-// Sounds only play after unlock() succeeds from a trusted gesture, and the
-// player controls them with U (mute) and [ ] (volume) or the on-screen
-// panel. Preferences persist in local storage.
+// Playback begins only after unlock() succeeds inside a trusted gesture.
+// U mutes, [ and ] trim volume, and the on-screen panel mirrors both;
+// choices persist in local storage.
 
-const STORAGE_KEY = "tideglass:sfx:v1";
-const MAX_SIMULTANEOUS = 12;
+const PREF_KEY = "tideglass:sfx:v1";
+const VOICE_CAP = 12;
 
-// Cue recipes: [seconds, filter type, filter Hz, peak amplitude] layers.
-// Footstep cues are keyed by terrain name; the rest are action cues.
-const CUES = {
+// Recipes as layers of [seconds, filter kind, cutoff hertz, peak level].
+// Terrain names double as footstep cues; the rest are action cues.
+const RECIPES = {
   grass: [[0.095, "lowpass", 640, 0.22], [0.06, "bandpass", 2350, 0.1]],
   snow: [[0.105, "bandpass", 1240, 0.19], [0.055, "lowpass", 460, 0.13]],
   sand: [[0.11, "bandpass", 980, 0.13], [0.095, "highpass", 4200, 0.085]],
@@ -28,129 +27,117 @@ const CUES = {
   quest: [[0.33, "bandpass", 1700, 0.21], [0.095, "lowpass", 310, 0.3]],
 };
 
-function clamp(value, low, high) {
-  return Math.max(low, Math.min(high, value));
-}
+const between = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
 
-function defaultContextFactory() {
+function pickContextCtor() {
   const Ctor = globalThis.AudioContext || globalThis.webkitAudioContext;
   return Ctor ? new Ctor() : null;
 }
 
-function makeRandom(startSeed) {
-  let state = startSeed;
-  return function next() {
-    state ^= state << 13;
-    state ^= state >>> 17;
-    state ^= state << 5;
-    return (state >>> 0) / 4294967296;
+// Deterministic xorshift so noise and jitter never lean on Math.random.
+function xorshift(seed) {
+  let bits = seed;
+  return () => {
+    bits ^= bits << 13;
+    bits ^= bits >>> 17;
+    bits ^= bits << 5;
+    return (bits >>> 0) / 4294967296;
   };
 }
 
-export function createSfx(options = {}) {
-  const {
-    disabled = false,
-    contextFactory = defaultContextFactory,
-    storage = null,
-  } = options;
+export function createSfx(opts = {}) {
+  const off = opts.disabled ?? false;
+  const makeContext = opts.contextFactory ?? pickContextCtor;
+  const store = opts.storage ?? null;
 
-  const settings = { volume: 0.36, muted: false, paused: false };
-  const graph = { context: null, master: null, noise: null };
-  const playing = new Set();
-  const stride = { travelled: 0, jitter: 0 };
-  const random = makeRandom(891721);
-  let resumeAttempt = null;
+  const mix = { volume: 0.36, muted: false, paused: false };
+  const bus = { ctx: null, master: null, noise: null };
+  const live = new Set();
+  const gait = { covered: 0, wobble: 0 };
+  const roll = xorshift(891721);
+  let pendingResume = null;
 
-  loadPreferences();
+  restore();
 
-  function loadPreferences() {
-    if (disabled || !storage) return;
+  function restore() {
+    if (off || !store) return;
     try {
-      const saved = JSON.parse(storage.getItem(STORAGE_KEY) || "null");
-      const usable = saved
-        && typeof saved.muted === "boolean"
-        && Number.isFinite(saved.volume);
-      if (usable) {
-        settings.volume = clamp(saved.volume, 0, 1);
-        settings.muted = saved.muted;
+      const raw = JSON.parse(store.getItem(PREF_KEY) || "null");
+      if (raw && typeof raw.muted === "boolean" && Number.isFinite(raw.volume)) {
+        mix.volume = between(raw.volume, 0, 1);
+        mix.muted = raw.muted;
       }
     } catch {
-      // Keep defaults when storage is unavailable or corrupt.
+      // Unreadable preferences fall back to defaults.
     }
   }
 
-  function savePreferences() {
-    if (disabled || !storage) return;
+  function persist() {
+    if (off || !store) return;
     try {
-      const payload = { volume: settings.volume, muted: settings.muted };
-      storage.setItem(STORAGE_KEY, JSON.stringify(payload));
+      store.setItem(PREF_KEY, JSON.stringify({ volume: mix.volume, muted: mix.muted }));
     } catch {
-      // Non-fatal: effects still work for this session.
+      // Losing the preference is harmless; the session keeps working.
     }
   }
 
-  function masterLevel() {
-    return settings.paused || settings.muted ? 0 : settings.volume;
-  }
+  const masterLevel = () => (mix.paused || mix.muted ? 0 : mix.volume);
 
-  function refreshMaster() {
-    if (!graph.master) return;
-    const now = graph.context.currentTime;
-    graph.master.gain.cancelScheduledValues(now);
-    graph.master.gain.setTargetAtTime(masterLevel(), now, 0.012);
+  function applyLevel() {
+    if (!bus.master) return;
+    const t = bus.ctx.currentTime;
+    bus.master.gain.cancelScheduledValues(t);
+    bus.master.gain.setTargetAtTime(masterLevel(), t, 0.012);
   }
 
   function resetStride() {
-    stride.travelled = 0;
-    stride.jitter = 0;
+    gait.covered = 0;
+    gait.wobble = 0;
   }
 
-  function stopEverything() {
-    for (const source of playing) {
+  function silence() {
+    for (const src of live) {
       try {
-        source.stop();
+        src.stop();
       } catch {
-        // Already ended; nothing to stop.
+        // Already finished on its own.
       }
     }
-    playing.clear();
+    live.clear();
     resetStride();
   }
 
-  function buildGraph() {
-    graph.context = contextFactory();
-    if (!graph.context) return false;
-    const ctx = graph.context;
+  function wireGraph() {
+    bus.ctx = makeContext();
+    if (!bus.ctx) return false;
 
-    graph.master = ctx.createGain();
-    graph.master.gain.value = masterLevel();
-    graph.master.connect(ctx.destination);
+    bus.master = bus.ctx.createGain();
+    bus.master.gain.value = masterLevel();
+    bus.master.connect(bus.ctx.destination);
 
-    // One shared white-noise buffer feeds every cue; each play picks a
-    // random offset so repeated steps never sound identical.
-    const frames = Math.ceil(ctx.sampleRate * 0.55);
-    graph.noise = ctx.createBuffer(1, frames, ctx.sampleRate);
-    const samples = graph.noise.getChannelData(0);
-    for (let i = 0; i < samples.length; i += 1) {
-      samples[i] = random() * 2 - 1;
-    }
+    // A single white-noise buffer feeds every layer; each play starts at a
+    // fresh offset so repeated steps never sound stamped out.
+    const frames = Math.ceil(bus.ctx.sampleRate * 0.55);
+    bus.noise = bus.ctx.createBuffer(1, frames, bus.ctx.sampleRate);
+    const data = bus.noise.getChannelData(0);
+    for (let i = 0; i < data.length; i += 1) data[i] = roll() * 2 - 1;
     return true;
   }
 
-  // Called only from a trusted pointer or key gesture by the entrypoint.
-  // While the browser keeps the context suspended we do not queue sounds.
+  // Entrypoint calls this from a pointer or key gesture only. While the
+  // browser keeps the context suspended, nothing is queued.
   function unlock() {
-    if (disabled) return Promise.resolve(false);
-    if (resumeAttempt) return resumeAttempt;
+    if (off) return Promise.resolve(false);
+    if (pendingResume) return pendingResume;
     try {
-      if (!graph.context && !buildGraph()) return Promise.resolve(false);
-      if (graph.context.state === "running") return Promise.resolve(true);
-      resumeAttempt = Promise.resolve(graph.context.resume())
-        .then(() => graph.context.state === "running", () => false)
+      if (!bus.ctx && !wireGraph()) return Promise.resolve(false);
+      if (bus.ctx.state === "running") return Promise.resolve(true);
+      pendingResume = Promise.resolve(bus.ctx.resume())
+        .then(() => bus.ctx.state === "running", () => false)
         .finally(() => {
-          resumeAttempt = null;
+          pendingResume = null;
         });
-      return resumeAttempt;
+      return pendingResume;
     } catch {
       return Promise.resolve(false);
     }
@@ -158,130 +145,106 @@ export function createSfx(options = {}) {
 
   function setVolume(next) {
     if (!Number.isFinite(next)) return;
-    settings.volume = clamp(next, 0, 1);
-    if (settings.volume === 0) stopEverything();
-    refreshMaster();
-    savePreferences();
+    mix.volume = between(next, 0, 1);
+    if (mix.volume === 0) silence();
+    applyLevel();
+    persist();
   }
 
   function setMuted(on) {
-    settings.muted = Boolean(on);
-    if (settings.muted) stopEverything();
-    refreshMaster();
-    savePreferences();
+    mix.muted = Boolean(on);
+    if (mix.muted) silence();
+    applyLevel();
+    persist();
   }
 
   function setPaused(on) {
     const value = Boolean(on);
-    if (settings.paused === value) return;
-    settings.paused = value;
-    if (settings.paused) stopEverything();
-    refreshMaster();
+    if (mix.paused === value) return;
+    mix.paused = value;
+    if (mix.paused) silence();
+    applyLevel();
   }
 
-  function canPlay() {
-    return !disabled
-      && !settings.paused
-      && !settings.muted
-      && settings.volume > 0
-      && graph.context?.state === "running";
-  }
+  const audible = () =>
+    !off && !mix.paused && !mix.muted && mix.volume > 0 && bus.ctx?.state === "running";
 
-  function playLayer(layer, intensity, startAt) {
-    const [seconds, filterType, frequency, amplitude] = layer;
-    const ctx = graph.context;
-    const source = ctx.createBufferSource();
+  function playLayer([seconds, kind, cutoff, level], intensity, when) {
+    const ctx = bus.ctx;
+    const src = ctx.createBufferSource();
     const filter = ctx.createBiquadFilter();
-    const gain = ctx.createGain();
+    const env = ctx.createGain();
 
-    source.buffer = graph.noise;
-    filter.type = filterType;
-    const drift = 0.94 + 0.12 * random();
-    filter.frequency.value = Math.min(frequency * drift, ctx.sampleRate * 0.44);
+    src.buffer = bus.noise;
+    filter.type = kind;
+    // Slight cutoff drift keeps identical cues from sounding mechanical.
+    filter.frequency.value = Math.min(cutoff * (0.94 + 0.12 * roll()), ctx.sampleRate * 0.44);
     filter.Q.value = 0.7;
 
-    const peak = amplitude * clamp(intensity, 0.15, 1);
-    gain.gain.setValueAtTime(0.0001, startAt);
-    gain.gain.linearRampToValueAtTime(peak, startAt + 0.008);
-    gain.gain.exponentialRampToValueAtTime(0.0001, startAt + seconds);
+    const peak = level * between(intensity, 0.15, 1);
+    env.gain.setValueAtTime(0.0001, when);
+    env.gain.linearRampToValueAtTime(peak, when + 0.008);
+    env.gain.exponentialRampToValueAtTime(0.0001, when + seconds);
 
-    source.connect(filter);
-    filter.connect(gain);
-    gain.connect(graph.master);
-    playing.add(source);
-    source.onended = () => {
-      playing.delete(source);
-      source.disconnect();
+    src.connect(filter);
+    filter.connect(env);
+    env.connect(bus.master);
+    live.add(src);
+    src.onended = () => {
+      live.delete(src);
+      src.disconnect();
       filter.disconnect();
-      gain.disconnect();
+      env.disconnect();
     };
 
-    const offset = random() * (graph.noise.duration - seconds);
-    source.start(startAt, offset, seconds);
+    src.start(when, roll() * (bus.noise.duration - seconds), seconds);
   }
 
   function cue(name, intensity = 1) {
-    if (!canPlay() || !CUES[name] || !Number.isFinite(intensity)) return false;
-    const startAt = graph.context.currentTime;
-    let produced = 0;
-    for (const layer of CUES[name]) {
-      if (playing.size >= MAX_SIMULTANEOUS) break;
-      playLayer(layer, intensity, startAt);
-      produced += 1;
+    const recipe = RECIPES[name];
+    if (!audible() || !recipe || !Number.isFinite(intensity)) return false;
+    const when = bus.ctx.currentTime;
+    let started = 0;
+    for (const layer of recipe) {
+      if (live.size >= VOICE_CAP) break;
+      playLayer(layer, intensity, when);
+      started += 1;
     }
-    return produced > 0;
+    return started > 0;
   }
 
-  // Footsteps are distance-driven: a contact sound fires after the player
-  // has actually crossed ground, with slight stride jitter, never on a
-  // metronome. Teleports and idle frames reset the stride.
+  // Steps follow ground actually covered, with a little stride wobble, and
+  // never tick on a metronome. Teleports and idle frames clear the gait.
   function walk(distance, terrain, fast = false) {
-    if (!canPlay()) {
+    if (!audible() || !Number.isFinite(distance) || distance <= 0 || distance > 55) {
       resetStride();
       return;
     }
-    if (!Number.isFinite(distance) || distance <= 0 || distance > 55) {
-      resetStride();
-      return;
-    }
-    stride.travelled += distance;
-    const strideLength = (fast ? 80 : 64) + stride.jitter;
-    if (stride.travelled >= strideLength) {
-      stride.travelled -= strideLength;
-      stride.jitter = 8 * (random() - 0.5);
-      cue(terrain, fast ? 0.9 : 0.66);
-    }
+    gait.covered += distance;
+    const strideLength = (fast ? 80 : 64) + gait.wobble;
+    if (gait.covered < strideLength) return;
+    gait.covered -= strideLength;
+    gait.wobble = 8 * (roll() - 0.5);
+    cue(terrain, fast ? 0.9 : 0.66);
   }
 
   function status() {
     return {
-      volume: settings.volume,
-      muted: settings.muted,
-      paused: settings.paused,
-      ready: graph.context?.state === "running",
-      active: playing.size,
+      volume: mix.volume,
+      muted: mix.muted,
+      paused: mix.paused,
+      ready: bus.ctx?.state === "running",
+      active: live.size,
     };
   }
 
-  return {
-    unlock,
-    setVolume,
-    setMuted,
-    setPaused,
-    cue,
-    walk,
-    resetStride,
-    status,
-  };
+  return { unlock, setVolume, setMuted, setPaused, cue, walk, resetStride, status };
 }
 
-// On-screen SFX panel, kept separate from the canvas. Hidden in screenshot
-// poses. The slider and button consume their own key and mouse input so
-// they never leak into gameplay controls.
+// Floating panel beside the canvas, hidden for screenshot poses. Its slider
+// and button swallow their own input so nothing leaks into gameplay keys.
 export function installSfxControls(sfx, { hidden = false } = {}) {
-  if (hidden) {
-    return { handleKey: () => false, update: () => {} };
-  }
+  if (hidden) return { handleKey: () => false, update: () => {} };
 
   const panel = document.createElement("div");
   Object.assign(panel.style, {
@@ -302,9 +265,9 @@ export function installSfxControls(sfx, { hidden = false } = {}) {
   });
   panel.setAttribute("aria-label", "Sound effects");
 
-  const button = document.createElement("button");
-  button.type = "button";
-  button.style.cssText = "padding:3px 6px;border:0;border-radius:4px;"
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.style.cssText = "padding:3px 6px;border:0;border-radius:4px;"
     + "background:#26475a;color:#e5f8e9;font:inherit;cursor:pointer";
 
   const slider = document.createElement("input");
@@ -317,40 +280,37 @@ export function installSfxControls(sfx, { hidden = false } = {}) {
   slider.title = "Effects volume ([ / ])";
 
   const readout = document.createElement("span");
-  panel.append(button, slider, readout);
+  panel.append(btn, slider, readout);
   document.body.append(panel);
 
   function update() {
-    const current = sfx.status();
-    const percent = Math.round(current.volume * 100);
-    button.textContent = current.muted ? "SFX OFF" : "SFX ON";
-    button.title = "Mute / unmute sound effects (U)";
-    button.setAttribute("aria-pressed", String(current.muted));
-    button.setAttribute(
-      "aria-label",
-      current.muted ? "Unmute sound effects" : "Mute sound effects",
-    );
+    const now = sfx.status();
+    const percent = Math.round(now.volume * 100);
+    btn.textContent = now.muted ? "SFX OFF" : "SFX ON";
+    btn.title = "Mute / unmute sound effects (U)";
+    btn.setAttribute("aria-pressed", String(now.muted));
+    btn.setAttribute("aria-label", now.muted ? "Unmute sound effects" : "Mute sound effects");
     slider.value = String(percent);
     readout.textContent = `${percent}%`;
   }
 
-  function toggle() {
+  function flip() {
     sfx.setMuted(!sfx.status().muted);
     update();
   }
 
-  button.addEventListener("click", toggle);
+  btn.addEventListener("click", flip);
   slider.addEventListener("input", () => {
     sfx.setVolume(Number(slider.value) / 100);
     update();
   });
   panel.addEventListener("keydown", (event) => {
-    const swallowed = [
+    const swallowed = new Set([
       " ", "Enter", "Tab",
       "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
       "Home", "End", "PageUp", "PageDown",
-    ];
-    if (swallowed.includes(event.key)) event.stopPropagation();
+    ]);
+    if (swallowed.has(event.key)) event.stopPropagation();
   });
 
   function handleKey(event) {
@@ -358,10 +318,9 @@ export function installSfxControls(sfx, { hidden = false } = {}) {
     if (key !== "u" && key !== "[" && key !== "]") return false;
     event.preventDefault();
     if (key === "u") {
-      if (!event.repeat) toggle();
+      if (!event.repeat) flip();
     } else {
-      const delta = key === "]" ? 0.1 : -0.1;
-      sfx.setVolume(sfx.status().volume + delta);
+      sfx.setVolume(sfx.status().volume + (key === "]" ? 0.1 : -0.1));
       update();
     }
     return true;
