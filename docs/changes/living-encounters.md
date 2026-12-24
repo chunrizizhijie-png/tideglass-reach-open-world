@@ -1,0 +1,19 @@
+# V2 — Living Reach: chance encounters
+
+Base: b1420dd. Three original lightweight events share one scheduler; no network, external assets, new sound, quest dependency or screenshot substitution. Six dry sites across the western shore, Lantern Road and northern/eastern meadows.
+
+## Play
+
+- Continue a normal new journey at Saltshore. About 2.6 seconds of active grounded play after arrival, the nearby **Washing tide** event is eligible. Look for mint diamonds on the land/minimap and a timer card under the minimap. Press **G** beside each of the three tide crates to save their cargo, before the 36-second timer runs out. Each crate is claimed once, reward 12 coins only when all three are recovered.
+- Around Lantern Road the **Lantern caravan** asks for accompaniment. Press **G** beside the stalled cart, then walk with it inside the marked radius. The cart actually progresses to its route endpoint only while you accompany it (8 seconds of travel); +15 coins.
+- In the north meadow or chalk terraces, **A fallen star** leaves a glowing stone. Stand inside its small ring and press **G**, remain inside for 2.8 seconds; stepping out resets the survey, not the main quest. +14 coins.
+- More chances appear near relevant sites after 52–76 seconds (or 32–56 seconds after an expired opportunity), using a seeded selection and cooldown. Nothing is forced on the courier: skip an event and keep exploring. Menus, airborne passage, vehicles and combat do not consume encounter timer or give automatic rewards. G never hijacks E/F/B/T. Existing story tasks, shard counts, travel and combat retain their own progress.
+
+## Integration and evidence
+
+- `game/src/encounters.js`: six authored sites, three reversible short state machines, seed-based scheduler, cooldown and unique payout, snapshot encode/decode. Each encounter begins on dry land. Full progress, remaining time and completion counter save in `encounters`; legacy v1 checkpoints default this optional new section. The existing registry receives a fifth opt-in boolean, strict default retained, null/invalid patch still rejected before any live change. Travel restore stores the same player coins + event state atomically.
+- `game/src/encounter-art.js`: real crate/rope, moving merchant cart, crystal afterglow and progress indicators, mint map pin. Runtime art only. New optional `?shot=encounter` uses the actual renderer; existing shots.json and official screenshots not touched. The preview shows shore crates and quest/vehicle map as usual.
+- Rebuild `node tools/build-file-entry.mjs`; `--check` confirms generated file, regenerate from merged source once other branches land. Main input hook is after the existing modal/flight guards; step hook is after tickCombat, HUD hook is after base HUD and before travel ledger. If another branch adds a rest overlay or pauses simulation, keep this tick/input under the same guard.
+- Node: all original six test suites plus `encounters.test.mjs` passed (all six sites/three mechanics, dry routes, seeded cooldown, pause, exact rewards, old checkpoint migration and malformed save atomic rejection).
+- Actual desktop Chrome direct `file://` verified `tests/encounters.chrome.mjs`: natural new-game encounter, travel ledger freezes timer and consumes G, older save without new part loads, then real walking + three G presses recover all crates, checkpoint holds 12 coins and one cleared event with story index 0, no script errors and no HTTP requests. Merchant/chart full paths additionally covered in pure simulation tests; their UI art not manually traversed in Chrome.
+- The QA browser launches with a separate local profile. Set CHROME_BIN and absolute TIDEGLASS_QA_DIR, then run `node tests/encounters.chrome.mjs` from repository root. It emits the QA_PROFILE path for cleanup. No user browser or files touched.

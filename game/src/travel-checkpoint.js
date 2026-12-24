@@ -10,9 +10,9 @@ const ids=(xs,allowed)=>Array.isArray(xs)&&xs.length<=allowed.length&&new Set(xs
 const parts=new Map();
 // Independent extensions may opt in. Each decoder validates and builds a
 // patch *before* any live mutation; apply must be a simple assignment.
-export function registerCheckpointPart(key, encode, decode, apply) {
+export function registerCheckpointPart(key, encode, decode, apply, optional=false) {
   if (!/^[a-z][a-z0-9-]{0,40}$/.test(key)||parts.has(key)) throw Error("Duplicate/invalid checkpoint key");
-  parts.set(key,{encode,decode,apply});
+  parts.set(key,{encode,decode,apply,optional});
 }
 export function snapshot(s) {
   const p=s.player;
@@ -34,7 +34,7 @@ export function restore(s, d) {
     !d.parts||typeof d.parts!=="object"||Array.isArray(d.parts)) throw Error("Invalid checkpoint");
   const patches=[];
   for(const [key,part] of parts) {
-    if (!(key in d.parts)) throw Error("Checkpoint from a different set of expansions");
+    if (!(key in d.parts) && !part.optional) throw Error("Checkpoint from a different set of expansions");
     const patch=part.decode(s,d.parts[key]); if(patch==null)throw Error("Invalid expansion: "+key); patches.push([part,patch]);
   }
   if(Object.keys(d.parts).some(key=>!parts.has(key))) throw Error("Missing expansion");
