@@ -6,7 +6,7 @@ import { drawWorld, drawMinimap, label } from "./render.js";
 import { roster, newCombat, act, tickCombat, warning, encodeCombat, decodeCombat, applyCombat } from "./combat.js";
 import { newManifest, newTradeSession, tradeKey, advanceTrade, serializeTradeCargo, decodeTradeCargo } from "./activities.js";
 import { drawTradeHud } from "./trade-render.js";
-import { EAST_SITES, workRelay, encodeEastRelay, decodeEastRelay, applyEastRelay } from "./eastreach.js";
+import { EAST_SITES, workRelay, eastRelayRoute, encodeEastRelay, decodeEastRelay, applyEastRelay } from "./eastreach.js";
 import { chartLabels } from "./east-art.js";
 import { newTravel, stepVehicle, discoverPost, stepFlight } from "./travel-motion.js";
 import { drawTravelWorld, drawTravelLedger, travelInput, travelShot } from "./travel.js";
@@ -224,7 +224,7 @@ function camera() {
   };
 }
 
-function drawHud(t) {
+function drawHud(t, viewState, relay) {
   const p = state.player, q = currentQuest();
   ctx.fillStyle = "rgba(13,24,43,.78)";
   ctx.beginPath(); ctx.roundRect(18, 18, 430, 118, 16); ctx.fill();
@@ -239,15 +239,16 @@ function drawHud(t) {
   ctx.fillStyle = "#ffe9b0"; ctx.font = "700 16px system-ui, sans-serif";
   ctx.fillText(`◆ ${state.collected}/24 shards    ● ${p.coins} coins`, 38, 126);
 
-  if (q) {
-    const d = state.objective ? Math.round(dist(p, state.objective) / 10) : 0;
+  if (q || relay) {
+    const d = viewState.objective ? Math.round(dist(p, viewState.objective) / 10) : 0;
     ctx.fillStyle = "rgba(13,24,43,.78)";
     ctx.beginPath(); ctx.roundRect(18, 150, 430, 108, 16); ctx.fill();
     ctx.strokeStyle = "rgba(127,212,232,.65)"; ctx.stroke();
     ctx.fillStyle = "#7fd4e8"; ctx.font = "800 15px system-ui, sans-serif";
-    ctx.fillText(`QUEST ${state.questIndex + 1}/${QUESTS.length} · ${q.title.toUpperCase()}`, 38, 178);
+    const heading = relay ? `SIDE QUEST · FOG-SIGNAL RELAY ${relay.progress}/3` : `QUEST ${state.questIndex + 1}/${QUESTS.length} · ${q.title.toUpperCase()}`;
+    ctx.fillText(heading, 38, 178);
     ctx.fillStyle = "#ffffff"; ctx.font = "600 17px system-ui, sans-serif";
-    wrapText(q.text, 38, 203, 392, 21);
+    wrapText(relay ? relay.text : q.text, 38, 203, 392, 21);
     ctx.fillStyle = "#ffd166"; ctx.font = "700 15px system-ui, sans-serif";
     ctx.fillText(`➤ follow the golden route · ${d} m`, 38, 248);
   } else {
@@ -261,7 +262,7 @@ function drawHud(t) {
     ctx.fillText(`Free-roam the Reach · ${state.collected}/24 shards · ${p.coins} coins`, canvas.width / 2, 206);
   }
 
-  drawMinimap(ctx, canvas.width - 338, 18, 320, 232, state, t);
+  drawMinimap(ctx, canvas.width - 338, 18, 320, 232, viewState, t);
 
   ctx.fillStyle = "rgba(13,24,43,.72)";
   ctx.beginPath(); ctx.roundRect(18, canvas.height - 58, Math.min(canvas.width-36,1040), 42, 12); ctx.fill();
@@ -277,7 +278,7 @@ function drawHud(t) {
     ctx.fillText(state.message, canvas.width / 2, canvas.height - 94);
   }
   if (state.showQuests) drawQuestLog();
-  if (state.showMap) drawFullMap(t);
+  if (state.showMap) drawFullMap(t, viewState);
 }
 
 function bar(x, y, w, h, frac, color, text) {
@@ -315,11 +316,11 @@ function drawQuestLog() {
   });
 }
 
-function drawFullMap(t) {
+function drawFullMap(t, viewState) {
   ctx.fillStyle = "rgba(8,16,30,.88)";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   const w = canvas.width - 160, h = canvas.height - 150;
-  drawMinimap(ctx, 80, 64, w, h, state, t);
+  drawMinimap(ctx, 80, 64, w, h, viewState, t);
   chartLabels(ctx,LANDMARKS,80,64,w,h,WORLD,label);
   label(ctx, "You are the orange dot · golden dashes = quest route · M to close", canvas.width / 2, canvas.height - 34, "#ffe9b0", 18, true);
 }
@@ -337,8 +338,8 @@ function applyShot(name) {
     state.combat.danger = true; state.combat.pips = 3;
     say("The hollow ring rings out. Shelter inside the unlit center, or dodge beyond the amber edge.", 60);
   } else if(name === "eastreach"){
-    p.x=4480;p.y=1180;state.discovered.add("glassward");
-    say("Eastreach: read the tide gauge, collect an amber lens, and signal the missing pilot.",60);
+    p.x=4474;p.y=1133;state.discovered.add("glassward");
+    say("Ione: “Press E by the kiln to pack a lens; then follow the road to Chalkstep.”",60);
   } else if (name === "village") {
     p.x = 1420; p.y = 1420; state.questIndex = 1; state.collected = 3; p.coins = 46;
     state.discovered = new Set(["harbor", "village", "tower", "bridge"]);
@@ -372,9 +373,11 @@ function frame(now) {
   last = now;
   if (!shot && !tradeSession.ledger && !state.showMap && !state.showQuests) { step(dt, now); if(!state.travel.open && !state.travel.flight) advanceTrade(state, tradeSession, dt); }
   const cam = camera();
-  drawWorld(ctx, cam, { w: canvas.width, h: canvas.height }, state, now);
+  const relay = eastRelayRoute(state);
+  const viewState = relay ? {...state, objective:relay.target} : state;
+  drawWorld(ctx, cam, { w: canvas.width, h: canvas.height }, viewState, now);
   drawTravelWorld(ctx, cam, { w: canvas.width, h: canvas.height }, state, now);
-  drawHud(now);
+  drawHud(now, viewState, relay);
   if (!shot && !state.travel.open && !state.travel.flight) drawTradeHud(ctx, { w: canvas.width, h: canvas.height }, state, tradeSession);
   drawTravelLedger(ctx, canvas.width, canvas.height, state);
   requestAnimationFrame(frame);
