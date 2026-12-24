@@ -2,13 +2,19 @@
 // gradients at run time: no images, no fonts to load, no network requests.
 import { WORLD, BIOMES, LAKES, SEA, ROAD, ROAD_NORTH, ROAD_WEST, LANDMARKS, HOUSES, TREES, ROCKS, FLOWERS, GRASS, biomeAt } from "./world.js";
 
+import { EAST_ROADS } from "./eastreach.js";
+import { drawEastGround, drawEastBridge, drawEastChart, drawEastSite } from "./east-art.js";
+
 export function drawWorld(ctx, cam, view, state, t) {
   drawGround(ctx, cam, view);
   drawWater(ctx, cam, view, t);
+  drawEastGround(ctx,cam,view,t);
+  if(cam.x+view.w>2880) for(const road of EAST_ROADS) drawRoad(ctx,cam,road,19);
   drawRoad(ctx, cam, ROAD, 34);
   drawRoad(ctx, cam, ROAD_NORTH, 26);
   drawRoad(ctx, cam, ROAD_WEST, 26);
   drawScatter(ctx, cam, view, t);
+  if(cam.x+view.w>4000) drawEastBridge(ctx,cam);
   for (const h of HOUSES) drawHouse(ctx, h[0] - cam.x, h[1] - cam.y, h[2]);
   for (const lm of LANDMARKS) drawLandmark(ctx, lm, cam, t, state);
   for (const s of state.shards) if (!s.taken) drawShard(ctx, s.x - cam.x, s.y - cam.y, t);
@@ -192,8 +198,9 @@ function drawLandmark(ctx, lm, cam, t, state) {
   else if (lm.kind === "harbor") drawHarbor(ctx, t);
   else if (lm.kind === "market") drawMarket(ctx, t);
   else if (lm.kind === "village") drawWell(ctx, t);
+  else drawEastSite(ctx,lm,t,state);
   ctx.restore();
-  label(ctx, `${lm.icon} ${lm.name}`, x, y - 96, "#ffffff", 17, true);
+  label(ctx, `${lm.icon} ${lm.name}`, x, y - (lm.id==="semaphore"?166:lm.id==="glassward"?129:96), "#ffffff", 17, true);
 }
 
 function drawLighthouse(ctx, t, lit) {
@@ -472,6 +479,7 @@ export function drawMinimap(ctx, x, y, w, h, state, t) {
     road.forEach(([px, py], i) => i === 0 ? ctx.moveTo(x + px * sx, y + py * sy) : ctx.lineTo(x + px * sx, y + py * sy));
     ctx.stroke();
   }
+  drawEastChart(ctx,x,y,sx,sy);
   if (state.objective) {
     ctx.strokeStyle = "#ffd166"; ctx.lineWidth = 3; ctx.setLineDash([7, 6]); ctx.lineDashOffset = -t / 60;
     ctx.beginPath();

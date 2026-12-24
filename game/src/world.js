@@ -1,7 +1,8 @@
 // Tideglass Reach — world data: one hand-placed coastal vale, no assets, no network.
-// Coordinates are world pixels. The vale is 3600 x 2600, crossed by the Lantern Road.
+// Original vale coordinates stay unchanged; Eastreach begins at x=3600.
+import { EAST_BIOMES, EAST_SITES, EAST_HOUSES, EAST_NPCS, eastWater } from "./eastreach.js";
 
-export const WORLD = { w: 3600, h: 2600, name: "Tideglass Reach" };
+export const WORLD = { w: 5000, h: 2600, name: "Tideglass Reach" };
 
 export const BIOMES = [
   { id: "snow",    name: "Frostcap Heights", x: 0,    y: 0,    w: 3600, h: 520,  ground: "#dfe9f2", accent: "#b9cfe0" },
@@ -10,6 +11,7 @@ export const BIOMES = [
   { id: "dunes",   name: "Amber Dunes",      x: 2650, y: 430,  w: 950,  h: 1000, ground: "#e3c07c", accent: "#cda55c" },
   { id: "marsh",   name: "Bramblefen Marsh", x: 0,    y: 1500, w: 1200, h: 620,  ground: "#5d8a5a", accent: "#476e48" },
   { id: "shore",   name: "Saltshore",        x: 0,    y: 2050, w: 3600, h: 550,  ground: "#ecd9a8", accent: "#dcc488" },
+  ...EAST_BIOMES,
 ];
 
 export const LAKES = [
@@ -54,6 +56,7 @@ export const LANDMARKS = [
     blurb: "Spice tents and a cartwright who owes everyone money." },
   { id: "tower",     name: "Watchtower of Bells", x: 900, y: 1620, icon: "🔔", kind: "tower",
     blurb: "Ring it and every bird in the marsh answers." },
+  ...EAST_SITES,
 ];
 
 export const HOUSES = [
@@ -61,6 +64,7 @@ export const HOUSES = [
   [1550, 1360, "#4a7a9e"], [1420, 1040, "#b8543f"], [1220, 1260, "#c9a44a"],
   [1640, 1240, "#8e5a9e"], [380, 2040, "#4a7a9e"], [520, 2060, "#b8543f"],
   [300, 2200, "#7a9e7e"], [2860, 1560, "#c97b4a"], [3000, 1680, "#c9a44a"],
+  ...EAST_HOUSES,
 ];
 
 export const NPCS = [
@@ -74,6 +78,7 @@ export const NPCS = [
     lines: ["The shrine bells froze mid-ring.", "Warm hands, warm heart, courier."] },
   { name: "Captain Lio", x: 3220, y: 2100, color: "#33415c", home: [3220, 2100],
     lines: ["No beam, no ships. No ships, no salt.", "Bring me a whole shard, not splinters."] },
+  ...EAST_NPCS,
 ];
 
 export const QUESTS = [
@@ -109,7 +114,8 @@ export function scatter(seed, count, avoidWater) {
   const pts = [];
   let guard = 0;
   while (pts.length < count && guard++ < count * 40) {
-    const x = 60 + rnd() * (WORLD.w - 120);
+    // Retain the exact locations of all original seed-driven sets.
+    const x = 60 + rnd() * (3600 - 120);
     const y = 60 + rnd() * (WORLD.h - 120);
     if (avoidWater && inWater(x, y)) continue;
     pts.push([x, y, rnd()]);
@@ -118,7 +124,7 @@ export function scatter(seed, count, avoidWater) {
 }
 
 export function inWater(x, y) {
-  if (y > SEA.y + 40) return true;
+  if (y > SEA.y + 40 || (x >= 3600 && eastWater(x,y))) return true;
   return LAKES.some((l) => ((x - l.x) / l.rx) ** 2 + ((y - l.y) / l.ry) ** 2 < 1);
 }
 
@@ -130,8 +136,19 @@ export function biomeAt(x, y) {
   return best;
 }
 
+function eastScatter(seed, count) {
+  const r=seededRandom("eastreach-"+seed), out=[];
+  for(let i=0;i<count*6 && out.length<count;i++){
+    const x=3620+r()*1320, y=45+r()*2190, n=r();
+    if(inWater(x,y) || EAST_SITES.some(s=>Math.hypot(s.x-x,s.y-y)<130) ||
+      EAST_HOUSES.some(([hx,hy])=>Math.abs(hx-x)<58 && Math.abs(hy-y)<54)) continue;
+    out.push([x,y,n]);
+  }
+  return out;
+}
+
 export const SHARDS = scatter("tideglass-shards", 24, true).map(([x, y], i) => ({ id: i, x, y, taken: false }));
-export const TREES = scatter("whisperpine", 420, true);
-export const ROCKS = scatter("reach-rocks", 140, true);
-export const FLOWERS = scatter("sunmeadow-flowers", 520, true);
-export const GRASS = scatter("reach-grass", 900, true);
+export const TREES = scatter("whisperpine", 420, true).concat(eastScatter('whisperpine', 42));
+export const ROCKS = scatter("reach-rocks", 140, true).concat(eastScatter('reach-rocks', 28));
+export const FLOWERS = scatter("sunmeadow-flowers", 520, true).concat(eastScatter('sunmeadow-flowers', 78));
+export const GRASS = scatter("reach-grass", 900, true).concat(eastScatter('reach-grass', 135));

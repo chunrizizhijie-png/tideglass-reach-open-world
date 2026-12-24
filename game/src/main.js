@@ -3,6 +3,9 @@
 import { WORLD, LANDMARKS, NPCS, QUESTS, SHARDS, SEA, inWater, biomeAt, seededRandom } from "./world.js";
 import { drawWorld, drawMinimap, label } from "./render.js";
 
+import { EAST_SITES, workRelay } from "./eastreach.js";
+import { chartLabels } from "./east-art.js";
+
 const canvas = document.getElementById("game");
 const ctx = canvas.getContext("2d");
 const params = new URLSearchParams(location.search);
@@ -27,6 +30,7 @@ export function makeState() {
     questIndex: 0,
     collected: 0,
     discovered: new Set(["harbor"]),
+    eastRelay: {tide:false,lens:false,lit:false},
     lit: false,
     won: false,
     dayPhase: 0.22,
@@ -103,6 +107,11 @@ function interact() {
   if (p.inBoat) { p.inBoat = false; p.x = state.boat.x; p.y = Math.min(state.boat.y - 70, SEA.y - 30); say("You step ashore."); return; }
   if (dist(p, state.cart) < 110) { p.inVehicle = true; say("Driving the sail-cart — WASD to steer, E to hop off. It flies on roads!"); return; }
   if (dist(p, state.boat) < 150) { p.inBoat = true; say("Sailing the ferry skiff — WASD to steer, E to step ashore."); return; }
+  const station = EAST_SITES.find(s=>dist(p,s)<=110);
+  if(station){
+    const action=workRelay(station.id,state.eastRelay);
+    state.player.coins+=action.coins;say(action.text,7);return;
+  }
   const npc = state.npcs.find((n) => dist(p, n) < 95);
   if (npc) {
     state.dialogue = { name: npc.name, lines: npc.lines, until: performance.now() + 7000 };
@@ -316,18 +325,17 @@ function drawFullMap(t) {
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   const w = canvas.width - 160, h = canvas.height - 150;
   drawMinimap(ctx, 80, 64, w, h, state, t);
-  const sx = w / WORLD.w, sy = h / WORLD.h;
-  ctx.font = "700 17px system-ui, sans-serif"; ctx.textAlign = "center";
-  for (const lm of LANDMARKS) {
-    label(ctx, `${lm.icon} ${lm.name}`, 80 + lm.x * sx, 64 + lm.y * sy - 16, "#ffffff", 16, true);
-  }
+  chartLabels(ctx,LANDMARKS,80,64,w,h,WORLD,label);
   label(ctx, "You are the orange dot · golden dashes = quest route · M to close", canvas.width / 2, canvas.height - 34, "#ffe9b0", 18, true);
 }
 
 // Deterministic poses for the submission screenshots (shots.json).
 function applyShot(name) {
   const p = state.player;
-  if (name === "village") {
+  if(name === "eastreach"){
+    p.x=4390;p.y=1110;state.discovered.add("glassward");
+    say("Eastreach: read the tide gauge, collect an amber lens, and signal the missing pilot.",60);
+  } else if (name === "village") {
     p.x = 1420; p.y = 1420; state.questIndex = 1; state.collected = 3; p.coins = 46;
     state.discovered = new Set(["harbor", "village", "tower", "bridge"]);
     say("Old Tobin: “Gather 5 tideglass shards — the golden route points to the nearest.”", 60);
