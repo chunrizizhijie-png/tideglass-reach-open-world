@@ -3,6 +3,8 @@
 import { WORLD, LANDMARKS, NPCS, QUESTS, SHARDS, SEA, inWater, biomeAt, seededRandom } from "./world.js";
 import { drawWorld, drawMinimap, label } from "./render.js";
 
+import { roster, newCombat, act, tickCombat, warning } from "./combat.js";
+
 const canvas = document.getElementById("game");
 const ctx = canvas.getContext("2d");
 const params = new URLSearchParams(location.search);
@@ -10,13 +12,7 @@ const shot = params.get("shot") || "";
 
 export function makeState() {
   const rnd = seededRandom("reach-enemies");
-  const enemies = [];
-  for (let i = 0; i < 26; i++) {
-    const x = 300 + rnd() * 3000, y = 500 + rnd() * 1650;
-    if (inWater(x, y)) continue;
-    enemies.push({ x, y, hp: 30, maxHp: 30, kind: "slime", seed: rnd() * 9, home: [x, y] });
-  }
-  enemies.push({ x: 520, y: 690, hp: 140, maxHp: 140, kind: "warden", seed: 3, home: [520, 690] });
+  const enemies = roster(rnd, inWater);
   return {
     player: { x: 430, y: 2020, vx: 0, vy: 0, hp: 100, maxHp: 100, stamina: 100, coins: 0, facing: 1, inVehicle: false, inBoat: false },
     cart: { x: 2820, y: 1740, angle: -0.4, speed: 0 },
@@ -24,6 +20,7 @@ export function makeState() {
     npcs: NPCS.map((n) => ({ ...n, phase: Math.random() * 9 })),
     shards: SHARDS.map((s) => ({ ...s })),
     enemies,
+    combat: newCombat(),
     questIndex: 0,
     collected: 0,
     discovered: new Set(["harbor"]),
@@ -57,6 +54,8 @@ addEventListener("keydown", (e) => {
   if (e.key.toLowerCase() === "m") state.showMap = !state.showMap;
   if (e.key.toLowerCase() === "q") state.showQuests = !state.showQuests;
   if (e.key.toLowerCase() === "e") interact();
+  if (!e.repeat && e.key.toLowerCase() === "z") act(state, "dodge");
+  if (!e.repeat && e.key.toLowerCase() === "x") act(state, "pulse");
   if (e.key === " ") { attack(); e.preventDefault(); }
 });
 addEventListener("keyup", (e) => keys.delete(e.key.toLowerCase()));
@@ -113,22 +112,7 @@ function interact() {
   if (lm) say(`${lm.icon} ${lm.name} — ${lm.blurb}`, 7);
 }
 
-function attack() {
-  const p = state.player;
-  if (p.inVehicle || p.inBoat) return;
-  let hit = false;
-  for (const e of state.enemies) {
-    if (e.hp > 0 && dist(p, e) < 105) {
-      e.hp -= 16; hit = true;
-      e.x += (e.x - p.x) * 0.16; e.y += (e.y - p.y) * 0.16;
-      if (e.hp <= 0) {
-        state.player.coins += e.kind === "warden" ? 60 : 6;
-        say(e.kind === "warden" ? "The Stone Warden crumbles. The Sunken Court is quiet. (+60 coins)" : "Slime splashed! (+6 coins)", 5);
-      }
-    }
-  }
-  if (!hit) say("You swing your lantern staff. (Space / click near a slime)", 2.5);
-}
+function attack() { act(state, "swing"); }
 
 function step(dt, t) {
   const p = state.player;
@@ -172,15 +156,7 @@ function step(dt, t) {
     n.x = n.home[0] + Math.sin(t / 2600 + n.phase) * 46;
     n.y = n.home[1] + Math.cos(t / 3100 + n.phase) * 30;
   }
-  for (const e of state.enemies) {
-    if (e.hp <= 0) continue;
-    const d = dist(p, e);
-    if (d < 300 && d > 54) { e.x += (p.x - e.x) / d * dt / 26; e.y += (p.y - e.y) / d * dt / 26; }
-    if (d < 56 && !p.inVehicle && Math.random() < dt / 900) {
-      p.hp = Math.max(1, p.hp - 4);
-      say("A slime bumps you! Space / click to fight back.", 3);
-    }
-  }
+  tickCombat(state, dt, dx, dy, WORLD);
   for (const s of state.shards) {
     if (!s.taken && dist(p, s) < 52) {
       s.taken = true; state.collected++;
@@ -199,7 +175,7 @@ function step(dt, t) {
   const q = currentQuest();
   if (q && q.target && state.objective && dist(p, state.objective) < 175) {
     if (q.id === "q4" && state.enemies.find((e) => e.kind === "warden").hp > 0) {
-      say("The Stone Warden blocks the throne. Fight it with Space / click!", 4);
+      say("Stone Warden: leave the marked ground. Space strikes, Z dodges, X releases 3 sparks.", 4);
     } else if (q.id === "q5" && !p.inVehicle) {
       say("Pip: “Drive my sail-cart here, courier — press E beside it in the dunes.”", 5);
     } else {
@@ -327,7 +303,15 @@ function drawFullMap(t) {
 // Deterministic poses for the submission screenshots (shots.json).
 function applyShot(name) {
   const p = state.player;
-  if (name === "village") {
+  if (name === "warden") {
+    p.x = 660; p.y = 735; state.questIndex = 3;
+    state.collected = 5; p.coins = 45;
+    state.discovered = new Set(["harbor", "village", "tower", "ruins"]);
+    const e = state.enemies.find((enemy) => enemy.kind === "warden");
+    e.hp = 62; e.cycle = 1; e.tell = warning(e, p); e.tell.left = 420;
+    state.combat.danger = true; state.combat.pips = 3;
+    say("The hollow ring rings out. Shelter inside the unlit center, or dodge beyond the amber edge.", 60);
+  } else if (name === "village") {
     p.x = 1420; p.y = 1420; state.questIndex = 1; state.collected = 3; p.coins = 46;
     state.discovered = new Set(["harbor", "village", "tower", "bridge"]);
     say("Old Tobin: “Gather 5 tideglass shards — the golden route points to the nearest.”", 60);

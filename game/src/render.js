@@ -3,6 +3,7 @@
 import { WORLD, BIOMES, LAKES, SEA, ROAD, ROAD_NORTH, ROAD_WEST, LANDMARKS, HOUSES, TREES, ROCKS, FLOWERS, GRASS, biomeAt } from "./world.js";
 
 import { paintGround, paintWater, paintSettlement, paintAir, paintConifer, paintStones, paintRoadMarks } from "./atmosphere.js";
+import { paintFoe, paintCombat } from "./combat-art.js";
 
 export function drawWorld(ctx, cam, view, state, t) {
   drawGround(ctx, cam, view);
@@ -18,13 +19,14 @@ export function drawWorld(ctx, cam, view, state, t) {
   for (const lm of LANDMARKS) drawLandmark(ctx, lm, cam, t, state);
   paintAir(ctx, cam, view, state, t);
   for (const s of state.shards) if (!s.taken) drawShard(ctx, s.x - cam.x, s.y - cam.y, t);
-  for (const e of state.enemies) drawEnemy(ctx, e, cam, t);
+  for (const e of state.enemies) paintFoe(ctx, e, cam, t);
   for (const n of state.npcs) drawPerson(ctx, n.x - cam.x, n.y - cam.y, n.color, n.name, t, false);
   drawVehicle(ctx, state.cart, cam, t);
   drawBoat(ctx, state.boat, cam, t);
   if (!state.player.inVehicle && !state.player.inBoat) {
     drawPerson(ctx, state.player.x - cam.x, state.player.y - cam.y, "#e4572e", "You · Courier", t, true, state.player.facing);
   }
+  paintCombat(ctx, cam, state, t);
   drawRouteToObjective(ctx, cam, state, t);
   drawVignette(ctx, view);
 }
@@ -217,7 +219,7 @@ function drawRuins(ctx, t) {
   ctx.fillStyle = "#8d99ae"; ctx.fillRect(-30, -46, 60, 62);
   ctx.fillStyle = "#ffd166";
   ctx.beginPath(); ctx.arc(0, -64, 13 + Math.sin(t / 500) * 2, 0, Math.PI * 2); ctx.fill();
-  label(ctx, "Stone Warden", 0, 44, "#ffe9b0", 15);
+  label(ctx, "Warden plinth", 0, 44, "#ffe9b0", 15);
 }
 
 function drawShrine(ctx, t) {
@@ -333,23 +335,6 @@ export function drawPerson(ctx, x, y, color, name, t, isPlayer, facing = 1) {
     ctx.beginPath(); ctx.arc(x, y - 8, 30 + Math.sin(t / 400) * 3, 0, Math.PI * 2); ctx.stroke();
   }
   if (name) label(ctx, name, x, y - 58 - bob, isPlayer ? "#ffe9b0" : "#ffffff", 14, isPlayer);
-}
-
-function drawEnemy(ctx, e, cam, t) {
-  if (e.hp <= 0) return;
-  const x = e.x - cam.x, y = e.y - cam.y;
-  const squash = 1 + Math.sin(t / 220 + e.seed) * 0.12;
-  ctx.fillStyle = "rgba(0,0,0,.22)";
-  ctx.beginPath(); ctx.ellipse(x, y + 16, 24, 8, 0, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = e.kind === "warden" ? "#5c6675" : "#58b368";
-  ctx.beginPath(); ctx.ellipse(x, y, 26 * squash, 24 / squash, 0, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = "#ffffff";
-  ctx.beginPath(); ctx.arc(x - 9, y - 6, 6, 0, Math.PI * 2); ctx.arc(x + 9, y - 6, 6, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = "#223";
-  ctx.beginPath(); ctx.arc(x - 9, y - 5, 3, 0, Math.PI * 2); ctx.arc(x + 9, y - 5, 3, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = "rgba(0,0,0,.45)"; ctx.fillRect(x - 24, y - 40, 48, 7);
-  ctx.fillStyle = "#7ee08a"; ctx.fillRect(x - 23, y - 39, 46 * Math.max(0, e.hp / e.maxHp), 5);
-  if (e.kind === "warden") label(ctx, "Stone Warden", x, y - 52, "#ffe9b0", 15, true);
 }
 
 function drawVehicle(ctx, cart, cam, t) {
