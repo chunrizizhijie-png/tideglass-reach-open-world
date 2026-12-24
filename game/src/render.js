@@ -16,7 +16,7 @@ export function drawWorld(ctx, cam, view, state, t) {
   for (const n of state.npcs) drawPerson(ctx, n.x - cam.x, n.y - cam.y, n.color, n.name, t, false);
   drawVehicle(ctx, state.cart, cam, t);
   drawBoat(ctx, state.boat, cam, t);
-  if (!state.player.inVehicle && !state.player.inBoat) {
+  if (!state.player.inVehicle && !state.player.inBoat && !state.travel?.flight) {
     drawPerson(ctx, state.player.x - cam.x, state.player.y - cam.y, "#e4572e", "You · Courier", t, true, state.player.facing);
   }
   drawRouteToObjective(ctx, cam, state, t);
