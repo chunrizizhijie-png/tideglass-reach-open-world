@@ -44,7 +44,10 @@ const readableBundle="// GENERATED from game/src/main.js by tools/build-file-ent
 function compactGenerated(text) {
   const lines=text.split("\n");
   let out=[];
-  for(const line of lines) {
+  for(const rawLine of lines) {
+    // Strip single-line block comments (whole-line section banners and
+    // trailing notes); authored sources use no /* inside string literals.
+    const line = rawLine.replace(/\/\*[^*]*\*\//g, "");
     if(line.trimStart().startsWith("//") || !line.trim()) continue;
     if([...line].filter(ch=>ch.charCodeAt(0)===96).length%2 || /\\$/.test(line) || line.includes("/*")) {
       throw new Error("Generated compact entry requires single-line literals/comments. Extend compactGenerated safely.");

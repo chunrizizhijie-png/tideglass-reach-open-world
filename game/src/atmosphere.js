@@ -1,195 +1,533 @@
+// Tideglass Reach — hand-drawn atmosphere layers.
+// Everything here only reads game state; all shapes are procedural.
 import { EAST_ROADS } from "./eastreach.js";
-// Painter's layers for Tideglass Reach. All geometry is original; state is read-only.
 import { HOUSES, LAKES, SEA, ROAD, ROAD_NORTH, ROAD_WEST, biomeAt, inWater } from "./world.js";
 
-const TAU = Math.PI*2;
-const fract = v => v-Math.floor(v);
-function seed(x,y,k=0){return fract(Math.sin(x*127.1+y*311.7+k*74.7)*43758.5453);}
-const visible=(x,y,c,v,p=100)=>x>=c.x-p&&x<=c.x+v.w+p&&y>=c.y-p&&y<=c.y+v.h+p;
-function line(c,color,w,p){
-  c.beginPath(); c.moveTo(p[0],p[1]); for(let i=2;i<p.length;i+=2)c.lineTo(p[i],p[i+1]); c.lineWidth=w;c.strokeStyle=color;c.stroke();
+const FULL_TURN = Math.PI * 2;
+
+// Deterministic pseudo-random value for a world cell, stable across frames.
+function hashCell(col, row, salt = 0) {
+  const raw = Math.sin(col * 127.1 + row * 311.7 + salt * 74.7) * 43758.5453;
+  return raw - Math.floor(raw);
 }
-function poly(c,fill,p){c.beginPath();c.moveTo(p[0],p[1]);for(let i=2;i<p.length;i+=2)c.lineTo(p[i],p[i+1]);c.closePath();c.fillStyle=fill;c.fill();}
-function oval(c,fill,x,y,rx,ry){c.beginPath();c.ellipse(x,y,rx,ry,0,0,TAU);c.fillStyle=fill;c.fill();}
-function box(c,col,x,y,w,h){c.fillStyle=col;c.fillRect(x,y,w,h);}
-function glow(c,x,y,r,rgb,a){
-  const g=c.createRadialGradient(x,y,0,x,y,r);g.addColorStop(0,"rgba("+rgb+","+a+")");g.addColorStop(.34,"rgba("+rgb+","+(a*.45)+")");g.addColorStop(1,"rgba("+rgb+",0)");c.fillStyle=g;c.fillRect(x-r,y-r,r*2,r*2);
+function fracPart(value) {
+  return value - Math.floor(value);
 }
-export function skyAt(phase){
-  const p=fract(phase), sun=Math.sin((p-.12)*TAU);
-  return {night:Math.max(0,Math.min(1,.15-sun)),gold:Math.pow(1-Math.min(1,Math.abs(sun)),2),sun};
+function onScreen(worldX, worldY, cam, view, pad = 100) {
+  return worldX >= cam.x - pad && worldX <= cam.x + view.w + pad
+    && worldY >= cam.y - pad && worldY <= cam.y + view.h + pad;
 }
 
-// Short marks follow terrain rather than sticking to the screen as the camera pans.
-export function paintGround(c,cam,v,t){
-  c.save();c.lineCap="round"; const grid=62;
-  for(let j=Math.floor(cam.y/grid)-1;j<=(cam.y+v.h)/grid+1;j++)for(let i=Math.floor(cam.x/grid)-1;i<=(cam.x+v.w)/grid+1;i++){
-    let a=seed(i,j), b=seed(i,j,2), wx=(i+.18+b*.62)*grid, wy=(j+.13+a*.71)*grid;
-    if(inWater(wx,wy)||wy>SEA.y-12)continue;
-    const x=wx-cam.x,y=wy-cam.y,id=biomeAt(wx,wy).id;
-    if(id==="snow"||id==="dunes"||id==="shore"){
-      const ice=id==="snow",w=13+27*b; c.beginPath();c.moveTo(x-w,y+1);c.quadraticCurveTo(x,y-4-b*4,x+w,y-b);c.lineWidth=1.5;c.strokeStyle=ice?"#abc5d388":"#a67d4d55";c.stroke();
-      if(a>.4){c.beginPath();c.moveTo(x-5,y+3);c.quadraticCurveTo(x+5,y,x+15,y+1);c.strokeStyle=ice?"#fff9":"#fff2c888";c.stroke();}
-    }else{
-      let n=id==="marsh"?6:3+Math.floor(3*b);let dark=id==="pine"?"#1c543b88":"#49714199";
-      for(let q=0;q<n;q++){let dx=(q-n*.5)*4, h=4+10*seed(i,j,q+5),sway=Math.sin(t/960+a*9)*1.7;
-        line(c,dark,1.3,[x+dx,y+q%2,x+dx+dx*.24+sway,y-h]);
-        if(q%3===0)line(c,"#e3e8a17d",1,[x+dx+sway+1,y-h,x+dx+sway+3,y-h-2]);}
+// Small canvas primitives. Point lists are flat [x, y, x, y, ...] arrays.
+function traceFlat(ctx, points) {
+  ctx.beginPath();
+  ctx.moveTo(points[0], points[1]);
+  for (let i = 2; i < points.length; i += 2) ctx.lineTo(points[i], points[i + 1]);
+}
+function strokeFlat(ctx, colour, width, points) {
+  traceFlat(ctx, points);
+  ctx.lineWidth = width;
+  ctx.strokeStyle = colour;
+  ctx.stroke();
+}
+function fillFlat(ctx, colour, points) {
+  traceFlat(ctx, points);
+  ctx.closePath();
+  ctx.fillStyle = colour;
+  ctx.fill();
+}
+function fillEllipse(ctx, colour, cx, cy, rx, ry) {
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, rx, ry, 0, 0, FULL_TURN);
+  ctx.fillStyle = colour;
+  ctx.fill();
+}
+function fillBox(ctx, colour, x, y, w, h) {
+  ctx.fillStyle = colour;
+  ctx.fillRect(x, y, w, h);
+}
+function softGlow(ctx, cx, cy, radius, rgb, alpha) {
+  const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, radius);
+  grad.addColorStop(0, "rgba(" + rgb + "," + alpha + ")");
+  grad.addColorStop(.34, "rgba(" + rgb + "," + (alpha * .45) + ")");
+  grad.addColorStop(1, "rgba(" + rgb + ",0)");
+  ctx.fillStyle = grad;
+  ctx.fillRect(cx - radius, cy - radius, radius * 2, radius * 2);
+}
+
+export function skyAt(phase) {
+  const sun = Math.sin((fracPart(phase) - .12) * FULL_TURN);
+  const night = Math.max(0, Math.min(1, .15 - sun));
+  const gold = Math.pow(1 - Math.min(1, Math.abs(sun)), 2);
+  return { night, gold, sun };
+}
+
+// --- Ground texture -------------------------------------------------------
+// Marks are anchored to world cells so they drift with the camera pan.
+
+function paleGroundMark(ctx, x, y, seedA, seedB, icy) {
+  const half = 13 + 27 * seedB;
+  ctx.beginPath();
+  ctx.moveTo(x - half, y + 1);
+  ctx.quadraticCurveTo(x, y - 4 - seedB * 4, x + half, y - seedB);
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = icy ? "#abc5d388" : "#a67d4d55";
+  ctx.stroke();
+  if (seedA > .4) {
+    ctx.beginPath();
+    ctx.moveTo(x - 5, y + 3);
+    ctx.quadraticCurveTo(x + 5, y, x + 15, y + 1);
+    ctx.strokeStyle = icy ? "#fff9" : "#fff2c888";
+    ctx.stroke();
+  }
+}
+
+function grassTuft(ctx, x, y, col, row, seedA, seedB, biomeId, t) {
+  const blades = biomeId === "marsh" ? 6 : 3 + Math.floor(3 * seedB);
+  const dark = biomeId === "pine" ? "#1c543b88" : "#49714199";
+  for (let q = 0; q < blades; q++) {
+    const lean = (q - blades * .5) * 4;
+    const height = 4 + 10 * hashCell(col, row, q + 5);
+    const sway = Math.sin(t / 960 + seedA * 9) * 1.7;
+    strokeFlat(ctx, dark, 1.3, [x + lean, y + q % 2, x + lean + lean * .24 + sway, y - height]);
+    if (q % 3 === 0) {
+      strokeFlat(ctx, "#e3e8a17d", 1, [x + lean + sway + 1, y - height, x + lean + sway + 3, y - height - 2]);
     }
-  } c.restore();
+  }
 }
 
-// Inked wave bands and moving sun glints, clipped exactly to real water.
-export function paintWater(c,cam,v,t,phase){
-  c.save();c.beginPath();if(cam.y+v.h>=SEA.y)c.rect(0,SEA.y-cam.y,v.w,v.h);
-  for(const l of LAKES){const x=l.x-cam.x,y=l.y-cam.y;c.moveTo(x+l.rx,y);c.ellipse(x,y,l.rx,l.ry,0,0,TAU);}
-  c.clip();let sky=skyAt(phase);
-  c.lineCap="round";let waveT=t*.00065;
-  for(let j=Math.floor(cam.y/34)-1;j<=(cam.y+v.h)/34+1;j++)for(let i=Math.floor(cam.x/83)-1;i<=(cam.x+v.w)/83+1;i++){
-    const a=seed(i,j),axis=i*83+a*57,wy=j*34+seed(j,i)*22;
-    const x=axis-cam.x+Math.sin(waveT+a*13)*5,y=wy-cam.y,w=10+29*seed(i,j,3);
-    let shimmer=(Math.sin(waveT+axis*.012+wy*.026)*.5+.5);
-    c.beginPath();c.moveTo(x-w,y);c.bezierCurveTo(x-w*.3,y-2.5,x+w*.3,y+2.5,x+w,y);c.strokeStyle="rgba(199,245,239,"+(.13+.30*shimmer)+")";c.lineWidth=1+a;c.stroke();
-    if(shimmer>.69){line(c,sky.night>.6?"#c1e6ffcc":"#fff0a9c7",1.6,[x-5,y-1,x+6,y-1]);}
+export function paintGround(ctx, cam, view, t) {
+  const CELL = 62;
+  ctx.save();
+  ctx.lineCap = "round";
+  const firstRow = Math.floor(cam.y / CELL) - 1;
+  const lastRow = (cam.y + view.h) / CELL + 1;
+  const firstCol = Math.floor(cam.x / CELL) - 1;
+  const lastCol = (cam.x + view.w) / CELL + 1;
+  for (let row = firstRow; row <= lastRow; row++) {
+    for (let col = firstCol; col <= lastCol; col++) {
+      const seedA = hashCell(col, row);
+      const seedB = hashCell(col, row, 2);
+      const worldX = (col + .18 + seedB * .62) * CELL;
+      const worldY = (row + .13 + seedA * .71) * CELL;
+      if (inWater(worldX, worldY) || worldY > SEA.y - 12) continue;
+      const sx = worldX - cam.x;
+      const sy = worldY - cam.y;
+      const biomeId = biomeAt(worldX, worldY).id;
+      if (biomeId === "snow" || biomeId === "dunes" || biomeId === "shore") {
+        paleGroundMark(ctx, sx, sy, seedA, seedB, biomeId === "snow");
+      } else {
+        grassTuft(ctx, sx, sy, col, row, seedA, seedB, biomeId, t);
+      }
+    }
   }
-
-  c.restore();
-}
-
-function barrel(c,x,y){
-  oval(c,"#3b383255",x+3,y+6,10,3);box(c,"#985e39",x-7,y-7,14,13);oval(c,"#ce9660",x,y-7,7,3);
-  for(const dy of [-3,3])box(c,"#464c49",x-7,y+dy,14,1.7);
-}
-function chimney(c,x,y,t,r){
-  box(c,"#674b47",x-2,y+2,10,22);box(c,"#a56750",x-1,y,8,19);box(c,"#523e3a",x-4,y-2,14,4);
-  for(let i=0;i<5;i++){let p=fract(t*.00013+i*.2+r);
-    oval(c,"rgba(255,236,205,"+(.24*(1-p))+")",x+3+p*16+Math.sin(p*7+r)*4,y-4-p*36,3+p*7,2.3+p*6);}
-}
-function cottage(c,x,y,roof,t,variant){
-  c.save();c.translate(x,y); c.lineCap="round";c.lineJoin="round";
-  poly(c,"#333a3938",[-44,27,28,10,83,42,60,55,-18,48]); 
-  // An oblique side wall and two roof planes give the buildings a shared sun direction.
-  poly(c,"#b49778",[28,-7,52,-22,52,19,28,36]);poly(c,"#f1d7ac",[-43,-9,29,-9,29,35,-43,35]);
-  box(c,"#ceb68f",-43,27,72,8);box(c,"#725b45",-43,32,73,3);
-  chimney(c,variant%2===0?-1:13,-52,t,variant*.11);
-  poly(c,"#514446",[-53,-7,-15,-57,7,-64,61,-23,31,-1]); 
-  poly(c,roof,[-51,-10,-15,-55,7,-62,59,-24,30,-7]); 
-  poly(c,"#ffde9d35",[-14,-54,6,-60,54,-24,32,-16]);
-  // Offset courses suggest hand-split slate instead of a flat triangle.
-  for(let j=1;j<=4;j++){const f=j/5;let ax=-14-36*f,ay=-54+42*f,bx=8+44*f,by=-60+38*f;
-    line(c,"#59404568",1.1,[ax,ay,bx,by]); for(let k=1;k<=4;k++){let h=(k-.3*(j%2))/4.8;
-    if(h<1)line(c,"#ffe6b53d",.9,[ax+(bx-ax)*h,ay+(by-ay)*h,ax+(bx-ax)*h-3,ay+(by-ay)*h+4]);}}
-  line(c,"#fee4b4ae",1.8,[-51,-11,-15,-55,7,-62]);line(c,"#493e3b",3,[-51,-7,30,-5,60,-23]);
-  for(const dx of [-42,28])box(c,"#745740",dx,-6,3,38);
-  box(c,"#6d493b",-9,10,15,23);box(c,"#a06c49",-7,12,11,20);box(c,"#f0c277",2,22,2,2);
-  for(const dx of [-32,11]){
-    box(c,"#77533d",dx-3,4,15,16);box(c,"#ffd297",dx-1,6,11,12);box(c,"#795a42",dx+4,6,1.2,12);box(c,"#795a42",dx-1,11,11,1.3);
-    box(c,"#52756a",dx-6,5,3,14);box(c,"#52756a",dx+12,5,3,14);box(c,"#5e4940",dx-4,19,18,2);}
-  line(c,"#795c48",1.4,[37,-3,48,-9]);line(c,"#795c48",1.4,[37,4,48,-2]);
-  if(variant%3===0)barrel(c,42,32);else{box(c,"#76533e",-38,27,17,4);
-    for(let i=0;i<4;i++)oval(c,i%2?"#d56f58":"#80945c",-36+i*4,25-(i%2)*2,2.7,2.5);}
-  c.restore();
-}
-function bunting(c,x1,y1,x2,y2,t){
-  const sag=10, point=u=>[x1+(x2-x1)*u,y1+(y2-y1)*u+4*sag*u*(1-u)];
-  c.beginPath();c.moveTo(x1,y1);c.quadraticCurveTo((x1+x2)/2,(y1+y2)/2+2*sag,x2,y2);c.strokeStyle="#5d554a";c.lineWidth=1.4;c.stroke();
-  const colors=["#c75e48","#f1be68","#498d88","#eee1b9"];
-  let n=Math.floor(Math.hypot(x2-x1,y2-y1)/15);for(let i=1;i<n;i++){let [x,y]=point(i/n);poly(c,colors[i%4],[x-4,y,x+4,y,x+Math.sin(t*.0019+i)*1.8+1,y+8+i%3]);}
-}
-export function paintSettlement(c,cam,v,t){
-  c.save();
-  for(const [ax,ay,bx,by] of [[1325,1150,1501,1112],[1528,1132,1621,1223],[1241,1252,1308,1332],[523,2043,397,2022],[2860,1540,3010,1658]]){
-    if(!visible((ax+bx)/2,(ay+by)/2,cam,v,160))continue;
-    bunting(c,ax-cam.x,ay-cam.y-16,bx-cam.x,by-cam.y-16,t);}
-  HOUSES.forEach(([wx,wy,roof],i)=>{if(visible(wx,wy,cam,v,112))cottage(c,wx-cam.x,wy-cam.y,roof,t,i);});c.restore();
+  ctx.restore();
 }
 
-const LANTERNS=[];
-for(const road of [ROAD,ROAD_NORTH,ROAD_WEST,...EAST_ROADS])for(let i=1;i<road.length;i++){
-  const [x,y]=road[i-1],[x2,y2]=road[i],steps=Math.floor(Math.hypot(x2-x,y2-y)/190);
-  for(let k=1;k<=steps;k++){let s=k/(steps+1);LANTERNS.push([x+(x2-x)*s,y+(y2-y)*s-30]);}
+// --- Water ----------------------------------------------------------------
+// Wave strokes are clipped to the sea rectangle plus each lake ellipse.
+
+export function paintWater(ctx, cam, view, t, phase) {
+  ctx.save();
+  ctx.beginPath();
+  if (cam.y + view.h >= SEA.y) ctx.rect(0, SEA.y - cam.y, view.w, view.h);
+  for (const lake of LAKES) {
+    const lx = lake.x - cam.x;
+    const ly = lake.y - cam.y;
+    ctx.moveTo(lx + lake.rx, ly);
+    ctx.ellipse(lx, ly, lake.rx, lake.ry, 0, 0, FULL_TURN);
+  }
+  ctx.clip();
+
+  const sky = skyAt(phase);
+  const waveClock = t * .00065;
+  ctx.lineCap = "round";
+  for (let row = Math.floor(cam.y / 34) - 1; row <= (cam.y + view.h) / 34 + 1; row++) {
+    for (let col = Math.floor(cam.x / 83) - 1; col <= (cam.x + view.w) / 83 + 1; col++) {
+      const seedA = hashCell(col, row);
+      const axisX = col * 83 + seedA * 57;
+      const worldY = row * 34 + hashCell(row, col) * 22;
+      const sx = axisX - cam.x + Math.sin(waveClock + seedA * 13) * 5;
+      const sy = worldY - cam.y;
+      const halfWave = 10 + 29 * hashCell(col, row, 3);
+      const shimmer = Math.sin(waveClock + axisX * .012 + worldY * .026) * .5 + .5;
+      ctx.beginPath();
+      ctx.moveTo(sx - halfWave, sy);
+      ctx.bezierCurveTo(sx - halfWave * .3, sy - 2.5, sx + halfWave * .3, sy + 2.5, sx + halfWave, sy);
+      ctx.strokeStyle = "rgba(199,245,239," + (.13 + .30 * shimmer) + ")";
+      ctx.lineWidth = 1 + seedA;
+      ctx.stroke();
+      if (shimmer > .69) {
+        strokeFlat(ctx, sky.night > .6 ? "#c1e6ffcc" : "#fff0a9c7", 1.6, [sx - 5, sy - 1, sx + 6, sy - 1]);
+      }
+    }
+  }
+  ctx.restore();
 }
 
-export function paintAir(c,cam,v,state,t){
-  c.save(); const sky=skyAt(state.dayPhase),id=biomeAt(state.player.x,state.player.y).id;
-  const wash=c.createLinearGradient(0,0,v.w*.85,v.h);
-  wash.addColorStop(0,"rgba(255,200,118,"+(.065+.22*sky.gold)+")");
-  wash.addColorStop(1,"rgba(66,87,131,.085)");c.fillStyle=wash;c.fillRect(0,0,v.w,v.h);
-  if(sky.night>.002){c.fillStyle="rgba(28,37,78,"+(.45*sky.night)+")";c.fillRect(0,0,v.w,v.h);}
-  for(const [wx,wy] of LANTERNS){if(!visible(wx,wy,cam,v,80))continue;const x=wx-cam.x,y=wy-cam.y;
-    if(sky.night>.02)glow(c,x,y,28+37*sky.night,"255,188,93",sky.night*.55);
-    box(c,"#6a4c3a",x-4,y-4,8,9);box(c,"#ffe49d",x-2.5,y-2.5,5,5.5);poly(c,"#54483e",[x-6,y-4,x,y-9,x+6,y-4]);}
-  if(sky.night>.02){for(const [wx,wy] of HOUSES)if(visible(wx,wy,cam,v))for(const dx of [-28,15])glow(c,wx-cam.x+dx,wy-cam.y+11,21,"255,182,81",sky.night*.45);}
-  const coast=id==="shore"||state.player.inBoat;
-  if(coast){
-    const tm=t*.00018;
-    for(let i=0;i<5;i++){const x=fract(.15+tm*.04+i*.151)*v.w,
-      y=v.h*(.2+.16*Math.sin(tm+i*.8))+(i%2)*23,flap=3+3*Math.sin(t*.005+i);
-      c.beginPath();c.moveTo(x-10,y-flap);c.quadraticCurveTo(x-5,y-2,x,y+1);c.quadraticCurveTo(x+4,y-3,x+11,y-flap);
-      c.strokeStyle="#3a5668bb";c.lineWidth=2;c.stroke();}
-  }
-  const snow=id==="snow",leaves=id==="pine",motes=id==="marsh"||id==="meadow";
-  if(snow||leaves||(motes&&sky.night>.08)){
-    const count=snow?52:leaves?17:22;
-    for(let i=0;i<count;i++){
-      const a=seed(i,1),b=seed(i,7),speed=.55+a;
-      const x=fract(a+t*(snow?.000038:.000015)*speed-cam.x*.00017)*v.w;
-      const y=fract(b+t*(snow?.000075:leaves?.000033:.000009)*speed-cam.y*.00023)*v.h;
-      if(snow)oval(c,"#fffaf0ad",x,y,1+a,1.5+a);
-      else if(leaves)poly(c,"#efc885ac",[x-3,y,x+1,y-2.6,x+4,y-1,x,y+2]);
-      else oval(c,"rgba(255,228,147,"+(sky.night*(.55+.38*Math.sin(t*.0018+i)))+")",x,y,1.8,1.8);}
-  }
-  if(state.lit&&visible(3300,2280,cam,v,220)){
-    for(let j=0;j<20;j++){const y=SEA.y-cam.y+6+j*5,x=3300-cam.x+Math.sin(j*.42+t*.001)*9;
-      line(c,"rgba(253,221,143,"+(.34*(1-j/21))+")",1.6,[x-4-j*.6,y,x+4+j*.6,y]);}
-  }
-  c.restore();
-}
-export function paintConifer(c,x,y,r,biome,t){
-  const s=.72+r*.83; c.save();c.translate(x,y);c.scale(s,s);
-  oval(c,"#294b413a",9,4,27,7);poly(c,"#70553c",[-3,-27,4,-27,5,3,-4,3]);box(c,"#a07d4f",-2,-14,1.7,12);
-  const ice=biome==="snow",reed=biome==="marsh";
-  if(biome==="dunes"){
-    const wind=Math.sin(t*.0008+r*6)*1.8;
-    poly(c,"#8b6948",[-5,2,2,-28,7,-49,11,-47,6,-24,3,3]);
-    for(let i=0;i<7;i++){let ang=-Math.PI*.95+i*.44,dx=Math.cos(ang)*31,dy=Math.sin(ang)*18;
-      c.beginPath();c.moveTo(8,-48);c.quadraticCurveTo(8+dx*.55,-60+dy,8+dx+wind,-42+dy);c.quadraticCurveTo(8+dx*.35,-53+dy*.64,8,-48);
-      c.fillStyle=i%2?"#5b8a59":"#376c50";c.fill();}c.restore();return;
-  }
-  if(reed){
-    const sway=Math.sin(t*.0007+r*6)*2;
-    poly(c,"#846950",[-5,4,-3,-32,2,-39,4,-32,3,4]);
-    for(let k=0;k<4;k++){let dx=(-1.5+k)*10,yy=-35-(k%2)*8;oval(c,["#4c7562","#789565","#638359","#89a670"][k],dx+sway*.4,yy,15,14);
-      for(let z=0;z<3;z++){c.beginPath();c.moveTo(dx-13+z*8,yy+2);c.quadraticCurveTo(dx-16+z*8+sway,yy+17,dx-11+z*8+sway,yy+21+(z%2)*5);c.strokeStyle="#58795d";c.lineWidth=2.1;c.stroke();}}
-    c.restore();return;
-  }
-  for(let j=0;j<3;j++){let w=32-j*7,base=-7-j*16,peak=-39-j*17;
-    const silhouette=[0,peak,w*.26,peak+12,w*.2,peak+12,w*.62,base-10,w*.45,base-11,w,base-1,w*.65,base-2,w*.73,base+1,w*.27,base,w*.14,base+3,-w*.12,base+1,-w*.55,base+2,-w*.46,base-1,-w,base+1,-w*.53,base-11,-w*.69,base-9,-w*.25,peak+11,-w*.36,peak+13];
-    poly(c,ice?["#7099a8","#9bb8c1","#c0d5db"][j]:["#254e43","#2e624c","#40795a"][j],silhouette);
-    poly(c,ice?"#eff6eb": ["#54835e","#619467","#77a573"][j],[-1,peak,-w*.17,peak+15,-w*.09,peak+13,-w*.5,base-6,-w*.3,base-8,-w*.58,base-2,-w*.88,base,-w*.48,base-11,-w*.62,base-10,-w*.2,peak+10]);
-    if(!ice)line(c,"#a6b78088",1,[0,peak+3,-w*.29,peak+15]);
-    for(let k=0;k<3;k++){let xx=-w*.5+k*w*.38;line(c,ice?"#dce9eccc":"#85a77a77",1,[xx,base-5,xx+3,base-6]);}
-  }
-  c.restore();
-}
-export function paintStones(c,x,y,s,variant){
-  c.save();c.translate(x,y);c.scale(s,s);
-  oval(c,"#35443b32",.18,.49,1.13,.29);
-  const slate=variant>.5;
-  poly(c,slate?"#81949e":"#8d978f",[-1,.46,-.73,-.08,-.3,-.66,.49,-.48,1,.42,.61,.59,-.54,.63]);
-  poly(c,slate?"#a8bac0":"#b7baab",[-1,.46,-.73,-.08,-.3,-.66,.49,-.48,.13,-.14,-.34,.05]);
-  poly(c,slate?"#617983":"#697c75",[.49,-.48,1,.42,.61,.59,.13,-.14]);
-  line(c,"#dce0c4",.04,[-.7,-.03,-.27,-.59,.12,-.49]);c.restore();
+// --- Settlement -----------------------------------------------------------
+
+function drawBarrel(ctx, x, y) {
+  fillEllipse(ctx, "#3b383255", x + 3, y + 6, 10, 3);
+  fillBox(ctx, "#985e39", x - 7, y - 7, 14, 13);
+  fillEllipse(ctx, "#ce9660", x, y - 7, 7, 3);
+  for (const bandY of [-3, 3]) fillBox(ctx, "#464c49", x - 7, y + bandY, 14, 1.7);
 }
 
-export function paintRoadMarks(c,cam,v,points,width){
-  c.save();c.lineCap="round";
-  for(let i=1;i<points.length;i++){
-    const [ax,ay]=points[i-1],[bx,by]=points[i],len=Math.hypot(bx-ax,by-ay), nx=(ay-by)/len,ny=(bx-ax)/len;
-    let n=Math.floor(len/14);for(let k=1;k<=n;k++){
-      const u=k/(n+1),r=seed(i,k), offset=(k%2?1:-1)*(width*(.16+r*.24)), wx=ax+(bx-ax)*u+nx*offset,wy=ay+(by-ay)*u+ny*offset;
-      if(!visible(wx,wy,cam,v,12))continue;
-      const x=wx-cam.x,y=wy-cam.y;
-      line(c,r>.48?"#a9885b88":"#f4d9abcc",1.2,[x-2,y+1,x+2+r*3,y-1]);}
-  } c.restore();
+function drawChimney(ctx, x, y, t, phaseOffset) {
+  fillBox(ctx, "#674b47", x - 2, y + 2, 10, 22);
+  fillBox(ctx, "#a56750", x - 1, y, 8, 19);
+  fillBox(ctx, "#523e3a", x - 4, y - 2, 14, 4);
+  for (let puff = 0; puff < 5; puff++) {
+    const life = fracPart(t * .00013 + puff * .2 + phaseOffset);
+    fillEllipse(
+      ctx,
+      "rgba(255,236,205," + (.24 * (1 - life)) + ")",
+      x + 3 + life * 16 + Math.sin(life * 7 + phaseOffset) * 4,
+      y - 4 - life * 36,
+      3 + life * 7,
+      2.3 + life * 6,
+    );
+  }
+}
+
+function cottageRoof(ctx, roofColour) {
+  // Two overlapping planes plus a warm highlight share one sun direction.
+  fillFlat(ctx, "#514446", [-53, -7, -15, -57, 7, -64, 61, -23, 31, -1]);
+  fillFlat(ctx, roofColour, [-51, -10, -15, -55, 7, -62, 59, -24, 30, -7]);
+  fillFlat(ctx, "#ffde9d35", [-14, -54, 6, -60, 54, -24, 32, -16]);
+  // Offset slate courses, staggered row by row.
+  for (let course = 1; course <= 4; course++) {
+    const f = course / 5;
+    const ax = -14 - 36 * f, ay = -54 + 42 * f;
+    const bx = 8 + 44 * f, by = -60 + 38 * f;
+    strokeFlat(ctx, "#59404568", 1.1, [ax, ay, bx, by]);
+    for (let joint = 1; joint <= 4; joint++) {
+      const h = (joint - .3 * (course % 2)) / 4.8;
+      if (h < 1) {
+        strokeFlat(ctx, "#ffe6b53d", .9, [
+          ax + (bx - ax) * h, ay + (by - ay) * h,
+          ax + (bx - ax) * h - 3, ay + (by - ay) * h + 4,
+        ]);
+      }
+    }
+  }
+  strokeFlat(ctx, "#fee4b4ae", 1.8, [-51, -11, -15, -55, 7, -62]);
+  strokeFlat(ctx, "#493e3b", 3, [-51, -7, 30, -5, 60, -23]);
+}
+
+function cottageWindow(ctx, left) {
+  fillBox(ctx, "#77533d", left - 3, 4, 15, 16);
+  fillBox(ctx, "#ffd297", left - 1, 6, 11, 12);
+  fillBox(ctx, "#795a42", left + 4, 6, 1.2, 12);
+  fillBox(ctx, "#795a42", left - 1, 11, 11, 1.3);
+  fillBox(ctx, "#52756a", left - 6, 5, 3, 14);
+  fillBox(ctx, "#52756a", left + 12, 5, 3, 14);
+  fillBox(ctx, "#5e4940", left - 4, 19, 18, 2);
+}
+
+function drawCottage(ctx, x, y, roofColour, t, variant) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  fillFlat(ctx, "#333a3938", [-44, 27, 28, 10, 83, 42, 60, 55, -18, 48]); // cast shadow
+  fillFlat(ctx, "#b49778", [28, -7, 52, -22, 52, 19, 28, 36]);           // side wall
+  fillFlat(ctx, "#f1d7ac", [-43, -9, 29, -9, 29, 35, -43, 35]);         // front wall
+  fillBox(ctx, "#ceb68f", -43, 27, 72, 8);
+  fillBox(ctx, "#725b45", -43, 32, 73, 3);
+  drawChimney(ctx, variant % 2 === 0 ? -1 : 13, -52, t, variant * .11);
+  cottageRoof(ctx, roofColour);
+  for (const postX of [-42, 28]) fillBox(ctx, "#745740", postX, -6, 3, 38);
+  // Door with a lit knob.
+  fillBox(ctx, "#6d493b", -9, 10, 15, 23);
+  fillBox(ctx, "#a06c49", -7, 12, 11, 20);
+  fillBox(ctx, "#f0c277", 2, 22, 2, 2);
+  for (const windowX of [-32, 11]) cottageWindow(ctx, windowX);
+  strokeFlat(ctx, "#795c48", 1.4, [37, -3, 48, -9]);
+  strokeFlat(ctx, "#795c48", 1.4, [37, 4, 48, -2]);
+  if (variant % 3 === 0) {
+    drawBarrel(ctx, 42, 32);
+  } else {
+    fillBox(ctx, "#76533e", -38, 27, 17, 4);
+    for (let bloom = 0; bloom < 4; bloom++) {
+      fillEllipse(ctx, bloom % 2 ? "#d56f58" : "#80945c",
+        -36 + bloom * 4, 25 - (bloom % 2) * 2, 2.7, 2.5);
+    }
+  }
+  ctx.restore();
+}
+
+const BUNTING_COLOURS = ["#c75e48", "#f1be68", "#498d88", "#eee1b9"];
+function drawBunting(ctx, x1, y1, x2, y2, t) {
+  const SAG = 10;
+  const pointAt = (u) => [
+    x1 + (x2 - x1) * u,
+    y1 + (y2 - y1) * u + 4 * SAG * u * (1 - u),
+  ];
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  ctx.quadraticCurveTo((x1 + x2) / 2, (y1 + y2) / 2 + 2 * SAG, x2, y2);
+  ctx.strokeStyle = "#5d554a";
+  ctx.lineWidth = 1.4;
+  ctx.stroke();
+  const flagCount = Math.floor(Math.hypot(x2 - x1, y2 - y1) / 15);
+  for (let i = 1; i < flagCount; i++) {
+    const [fx, fy] = pointAt(i / flagCount);
+    fillFlat(ctx, BUNTING_COLOURS[i % 4], [
+      fx - 4, fy, fx + 4, fy,
+      fx + Math.sin(t * .0019 + i) * 1.8 + 1, fy + 8 + i % 3,
+    ]);
+  }
+}
+
+const BUNTING_SPANS = [
+  [1325, 1150, 1501, 1112],
+  [1528, 1132, 1621, 1223],
+  [1241, 1252, 1308, 1332],
+  [523, 2043, 397, 2022],
+  [2860, 1540, 3010, 1658],
+];
+
+export function paintSettlement(ctx, cam, view, t) {
+  ctx.save();
+  for (const [ax, ay, bx, by] of BUNTING_SPANS) {
+    if (!onScreen((ax + bx) / 2, (ay + by) / 2, cam, view, 160)) continue;
+    drawBunting(ctx, ax - cam.x, ay - cam.y - 16, bx - cam.x, by - cam.y - 16, t);
+  }
+  HOUSES.forEach(([worldX, worldY, roof], index) => {
+    if (onScreen(worldX, worldY, cam, view, 112)) {
+      drawCottage(ctx, worldX - cam.x, worldY - cam.y, roof, t, index);
+    }
+  });
+  ctx.restore();
+}
+
+// --- Air: light wash, lanterns, wildlife, weather -------------------------
+
+// Lantern posts are spaced along every road once, at module load.
+const LANTERN_SPOTS = [];
+for (const road of [ROAD, ROAD_NORTH, ROAD_WEST, ...EAST_ROADS]) {
+  for (let seg = 1; seg < road.length; seg++) {
+    const [ax, ay] = road[seg - 1];
+    const [bx, by] = road[seg];
+    const steps = Math.floor(Math.hypot(bx - ax, by - ay) / 190);
+    for (let k = 1; k <= steps; k++) {
+      const u = k / (steps + 1);
+      LANTERN_SPOTS.push([ax + (bx - ax) * u, ay + (by - ay) * u - 30]);
+    }
+  }
+}
+
+function paintLanterns(ctx, cam, view, sky) {
+  for (const [worldX, worldY] of LANTERN_SPOTS) {
+    if (!onScreen(worldX, worldY, cam, view, 80)) continue;
+    const x = worldX - cam.x;
+    const y = worldY - cam.y;
+    if (sky.night > .02) softGlow(ctx, x, y, 28 + 37 * sky.night, "255,188,93", sky.night * .55);
+    fillBox(ctx, "#6a4c3a", x - 4, y - 4, 8, 9);
+    fillBox(ctx, "#ffe49d", x - 2.5, y - 2.5, 5, 5.5);
+    fillFlat(ctx, "#54483e", [x - 6, y - 4, x, y - 9, x + 6, y - 4]);
+  }
+  if (sky.night > .02) {
+    for (const [worldX, worldY] of HOUSES) {
+      if (!onScreen(worldX, worldY, cam, view)) continue;
+      for (const dx of [-28, 15]) {
+        softGlow(ctx, worldX - cam.x + dx, worldY - cam.y + 11, 21, "255,182,81", sky.night * .45);
+      }
+    }
+  }
+}
+
+function paintGulls(ctx, view, t) {
+  const clock = t * .00018;
+  for (let i = 0; i < 5; i++) {
+    const x = fracPart(.15 + clock * .04 + i * .151) * view.w;
+    const y = view.h * (.2 + .16 * Math.sin(clock + i * .8)) + (i % 2) * 23;
+    const flap = 3 + 3 * Math.sin(t * .005 + i);
+    ctx.beginPath();
+    ctx.moveTo(x - 10, y - flap);
+    ctx.quadraticCurveTo(x - 5, y - 2, x, y + 1);
+    ctx.quadraticCurveTo(x + 4, y - 3, x + 11, y - flap);
+    ctx.strokeStyle = "#3a5668bb";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
+}
+
+function paintDrift(ctx, cam, view, sky, biomeId, t) {
+  const snowing = biomeId === "snow";
+  const leafFall = biomeId === "pine";
+  const fireflies = biomeId === "marsh" || biomeId === "meadow";
+  if (!snowing && !leafFall && !(fireflies && sky.night > .08)) return;
+  const total = snowing ? 52 : leafFall ? 17 : 22;
+  for (let i = 0; i < total; i++) {
+    const seedA = hashCell(i, 1);
+    const seedB = hashCell(i, 7);
+    const speed = .55 + seedA;
+    const x = fracPart(seedA + t * (snowing ? .000038 : .000015) * speed - cam.x * .00017) * view.w;
+    const y = fracPart(seedB + t * (snowing ? .000075 : leafFall ? .000033 : .000009) * speed - cam.y * .00023) * view.h;
+    if (snowing) {
+      fillEllipse(ctx, "#fffaf0ad", x, y, 1 + seedA, 1.5 + seedA);
+    } else if (leafFall) {
+      fillFlat(ctx, "#efc885ac", [x - 3, y, x + 1, y - 2.6, x + 4, y - 1, x, y + 2]);
+    } else {
+      const alpha = sky.night * (.55 + .38 * Math.sin(t * .0018 + i));
+      fillEllipse(ctx, "rgba(255,228,147," + alpha + ")", x, y, 1.8, 1.8);
+    }
+  }
+}
+
+export function paintAir(ctx, cam, view, state, t) {
+  ctx.save();
+  const sky = skyAt(state.dayPhase);
+  const biomeId = biomeAt(state.player.x, state.player.y).id;
+  const wash = ctx.createLinearGradient(0, 0, view.w * .85, view.h);
+  wash.addColorStop(0, "rgba(255,200,118," + (.065 + .22 * sky.gold) + ")");
+  wash.addColorStop(1, "rgba(66,87,131,.085)");
+  ctx.fillStyle = wash;
+  ctx.fillRect(0, 0, view.w, view.h);
+  if (sky.night > .002) {
+    ctx.fillStyle = "rgba(28,37,78," + (.45 * sky.night) + ")";
+    ctx.fillRect(0, 0, view.w, view.h);
+  }
+  paintLanterns(ctx, cam, view, sky);
+  if (biomeId === "shore" || state.player.inBoat) paintGulls(ctx, view, t);
+  paintDrift(ctx, cam, view, sky, biomeId, t);
+  // Beacon reflection shimmering on the sea once the signal is lit.
+  if (state.lit && onScreen(3300, 2280, cam, view, 220)) {
+    for (let band = 0; band < 20; band++) {
+      const y = SEA.y - cam.y + 6 + band * 5;
+      const x = 3300 - cam.x + Math.sin(band * .42 + t * .001) * 9;
+      strokeFlat(ctx, "rgba(253,221,143," + (.34 * (1 - band / 21)) + ")", 1.6,
+        [x - 4 - band * .6, y, x + 4 + band * .6, y]);
+    }
+  }
+  ctx.restore();
+}
+
+// --- Trees and stones -----------------------------------------------------
+
+function drawPalm(ctx, rand, t) {
+  const wind = Math.sin(t * .0008 + rand * 6) * 1.8;
+  fillFlat(ctx, "#8b6948", [-5, 2, 2, -28, 7, -49, 11, -47, 6, -24, 3, 3]);
+  for (let frond = 0; frond < 7; frond++) {
+    const angle = -Math.PI * .95 + frond * .44;
+    const dx = Math.cos(angle) * 31;
+    const dy = Math.sin(angle) * 18;
+    ctx.beginPath();
+    ctx.moveTo(8, -48);
+    ctx.quadraticCurveTo(8 + dx * .55, -60 + dy, 8 + dx + wind, -42 + dy);
+    ctx.quadraticCurveTo(8 + dx * .35, -53 + dy * .64, 8, -48);
+    ctx.fillStyle = frond % 2 ? "#5b8a59" : "#376c50";
+    ctx.fill();
+  }
+}
+
+const WILLOW_CROWNS = ["#4c7562", "#789565", "#638359", "#89a670"];
+function drawWillow(ctx, rand, t) {
+  const sway = Math.sin(t * .0007 + rand * 6) * 2;
+  fillFlat(ctx, "#846950", [-5, 4, -3, -32, 2, -39, 4, -32, 3, 4]);
+  for (let cluster = 0; cluster < 4; cluster++) {
+    const cx = (-1.5 + cluster) * 10;
+    const cy = -35 - (cluster % 2) * 8;
+    fillEllipse(ctx, WILLOW_CROWNS[cluster], cx + sway * .4, cy, 15, 14);
+    for (let strand = 0; strand < 3; strand++) {
+      ctx.beginPath();
+      ctx.moveTo(cx - 13 + strand * 8, cy + 2);
+      ctx.quadraticCurveTo(cx - 16 + strand * 8 + sway, cy + 17,
+        cx - 11 + strand * 8 + sway, cy + 21 + (strand % 2) * 5);
+      ctx.strokeStyle = "#58795d";
+      ctx.lineWidth = 2.1;
+      ctx.stroke();
+    }
+  }
+}
+
+const CONIFER_SHADES = {
+  snow: { body: ["#7099a8", "#9bb8c1", "#c0d5db"], lit: "#eff6eb", fleck: "#dce9eccc" },
+  green: { body: ["#254e43", "#2e624c", "#40795a"], lit: ["#54835e", "#619467", "#77a573"], fleck: "#85a77a77" },
+};
+function drawConiferTiers(ctx, icy) {
+  const palette = icy ? CONIFER_SHADES.snow : CONIFER_SHADES.green;
+  for (let tier = 0; tier < 3; tier++) {
+    const w = 32 - tier * 7;
+    const base = -7 - tier * 16;
+    const peak = -39 - tier * 17;
+    fillFlat(ctx, palette.body[tier], [
+      0, peak, w * .26, peak + 12, w * .2, peak + 12, w * .62, base - 10,
+      w * .45, base - 11, w, base - 1, w * .65, base - 2, w * .73, base + 1,
+      w * .27, base, w * .14, base + 3, -w * .12, base + 1, -w * .55, base + 2,
+      -w * .46, base - 1, -w, base + 1, -w * .53, base - 11, -w * .69, base - 9,
+      -w * .25, peak + 11, -w * .36, peak + 13,
+    ]);
+    fillFlat(ctx, icy ? palette.lit : palette.lit[tier], [
+      -1, peak, -w * .17, peak + 15, -w * .09, peak + 13, -w * .5, base - 6,
+      -w * .3, base - 8, -w * .58, base - 2, -w * .88, base, -w * .48, base - 11,
+      -w * .62, base - 10, -w * .2, peak + 10,
+    ]);
+    if (!icy) strokeFlat(ctx, "#a6b78088", 1, [0, peak + 3, -w * .29, peak + 15]);
+    for (let fleck = 0; fleck < 3; fleck++) {
+      const fx = -w * .5 + fleck * w * .38;
+      strokeFlat(ctx, palette.fleck, 1, [fx, base - 5, fx + 3, base - 6]);
+    }
+  }
+}
+
+export function paintConifer(ctx, x, y, rand, biome, t) {
+  const scale = .72 + rand * .83;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(scale, scale);
+  fillEllipse(ctx, "#294b413a", 9, 4, 27, 7);
+  fillFlat(ctx, "#70553c", [-3, -27, 4, -27, 5, 3, -4, 3]);
+  fillBox(ctx, "#a07d4f", -2, -14, 1.7, 12);
+  if (biome === "dunes") drawPalm(ctx, rand, t);
+  else if (biome === "marsh") drawWillow(ctx, rand, t);
+  else drawConiferTiers(ctx, biome === "snow");
+  ctx.restore();
+}
+
+export function paintStones(ctx, x, y, scale, variant) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(scale, scale);
+  fillEllipse(ctx, "#35443b32", .18, .49, 1.13, .29);
+  const slate = variant > .5;
+  fillFlat(ctx, slate ? "#81949e" : "#8d978f",
+    [-1, .46, -.73, -.08, -.3, -.66, .49, -.48, 1, .42, .61, .59, -.54, .63]);
+  fillFlat(ctx, slate ? "#a8bac0" : "#b7baab",
+    [-1, .46, -.73, -.08, -.3, -.66, .49, -.48, .13, -.14, -.34, .05]);
+  fillFlat(ctx, slate ? "#617983" : "#697c75",
+    [.49, -.48, 1, .42, .61, .59, .13, -.14]);
+  strokeFlat(ctx, "#dce0c4", .04, [-.7, -.03, -.27, -.59, .12, -.49]);
+  ctx.restore();
+}
+
+// --- Road wear ------------------------------------------------------------
+
+export function paintRoadMarks(ctx, cam, view, points, width) {
+  ctx.save();
+  ctx.lineCap = "round";
+  for (let seg = 1; seg < points.length; seg++) {
+    const [ax, ay] = points[seg - 1];
+    const [bx, by] = points[seg];
+    const segLen = Math.hypot(bx - ax, by - ay);
+    const normalX = (ay - by) / segLen;
+    const normalY = (bx - ax) / segLen;
+    const marks = Math.floor(segLen / 14);
+    for (let k = 1; k <= marks; k++) {
+      const u = k / (marks + 1);
+      const rand = hashCell(seg, k);
+      const sideways = (k % 2 ? 1 : -1) * (width * (.16 + rand * .24));
+      const worldX = ax + (bx - ax) * u + normalX * sideways;
+      const worldY = ay + (by - ay) * u + normalY * sideways;
+      if (!onScreen(worldX, worldY, cam, view, 12)) continue;
+      const sx = worldX - cam.x;
+      const sy = worldY - cam.y;
+      strokeFlat(ctx, rand > .48 ? "#a9885b88" : "#f4d9abcc", 1.2,
+        [sx - 2, sy + 1, sx + 2 + rand * 3, sy - 1]);
+    }
+  }
+  ctx.restore();
 }

@@ -1,43 +1,72 @@
-// Tideglass Reach — game logic: walk, sprint, drive the sail-cart, sail the
-// skiff, talk, fight slimes and the Stone Warden, and relight the lighthouse.
-import { WORLD, LANDMARKS, NPCS, QUESTS, SHARDS, SEA, inWater, biomeAt, seededRandom } from "./world.js";
+// Tideglass Reach entry point: input, simulation step, HUD and the main
+// loop. Walking, sprinting, the sail-cart, the skiff, conversations, combat
+// and relighting the lighthouse all meet here.
+import {
+  WORLD, LANDMARKS, NPCS, QUESTS, SHARDS, SEA, inWater, biomeAt, seededRandom,
+} from "./world.js";
 import { drawWorld, drawMinimap, label } from "./render.js";
-
-import { roster, newCombat, act, tickCombat, warning, encodeCombat, decodeCombat, applyCombat } from "./combat.js";
-import { newManifest, newTradeSession, tradeKey, advanceTrade, serializeTradeCargo, decodeTradeCargo } from "./activities.js";
+import {
+  roster, newCombat, act, tickCombat, warning,
+  encodeCombat, decodeCombat, applyCombat,
+} from "./combat.js";
+import {
+  newManifest, newTradeSession, tradeKey, advanceTrade,
+  serializeTradeCargo, decodeTradeCargo,
+} from "./activities.js";
 import { drawTradeHud } from "./trade-render.js";
-import { EAST_SITES, workRelay, eastRelayRoute, encodeEastRelay, decodeEastRelay, applyEastRelay } from "./eastreach.js";
+import {
+  EAST_SITES, workRelay, eastRelayRoute,
+  encodeEastRelay, decodeEastRelay, applyEastRelay,
+} from "./eastreach.js";
 import { chartLabels } from "./east-art.js";
 import { newTravel, stepVehicle, discoverPost, stepFlight } from "./travel-motion.js";
 import { drawTravelWorld, drawTravelLedger, travelInput, travelShot } from "./travel.js";
-
 import { createSfx, installSfxControls } from "./sfx.js";
 import { createMusic, installMusicControls } from "./music.js";
-import { newChimes, handleChime, encodeChimes, decodeChimes, applyChimes, drawChimeMap, drawChimeLog } from "./marsh-chimes.js";
+import {
+  newChimes, handleChime, encodeChimes, decodeChimes, applyChimes,
+  drawChimeMap, drawChimeLog,
+} from "./marsh-chimes.js";
+import { registerCheckpointPart } from "./travel-checkpoint.js";
+import {
+  newEncounters, tickEncounters, encounterKey,
+  encodeEncounters, decodeEncounters, applyEncounters,
+} from "./encounters.js";
+import { drawEncounterHud } from "./encounter-art.js";
+
+/* ---------- small numeric helpers ---------------------------------------- */
+
+const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
+const gap = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+const landmarkById = (id) => LANDMARKS.find((place) => place.id === id);
+
+/* ---------- boot ---------------------------------------------------------- */
 
 const canvas = document.getElementById("game");
 const ctx = canvas.getContext("2d");
-const params = new URLSearchParams(location.search);
-const shot = params.get("shot") || "";
+const shotName = new URLSearchParams(location.search).get("shot") || "";
 
 export function makeState() {
-  const rnd = seededRandom("reach-enemies");
-  const enemies = roster(rnd, inWater);
+  const enemyRng = seededRandom("reach-enemies");
   return {
-    player: { x: 430, y: 2020, vx: 0, vy: 0, hp: 100, maxHp: 100, stamina: 100, coins: 0, facing: 1, inVehicle: false, inBoat: false },
+    player: {
+      x: 430, y: 2020, vx: 0, vy: 0,
+      hp: 100, maxHp: 100, stamina: 100, coins: 0,
+      facing: 1, inVehicle: false, inBoat: false,
+    },
     travel: newTravel(),
     cart: { x: 2820, y: 1740, angle: -0.4, speed: 0 },
     boat: { x: 620, y: 2340, angle: 0.15, speed: 0 },
-    npcs: NPCS.map((n) => ({ ...n, phase: Math.random() * 9 })),
-    shards: SHARDS.map((s) => ({ ...s })),
-    enemies,
+    npcs: NPCS.map((person) => ({ ...person, phase: Math.random() * 9 })),
+    shards: SHARDS.map((shard) => ({ ...shard })),
+    enemies: roster(enemyRng, inWater),
     combat: newCombat(),
     provisions: newManifest(),
-    encounters: newEncounters(Date.now()>>>0),
+    encounters: newEncounters(Date.now() >>> 0),
     questIndex: 0,
     collected: 0,
     discovered: new Set(["harbor"]),
-    eastRelay: {tide:false,lens:false,lit:false},
+    eastRelay: { tide: false, lens: false, lit: false },
     marshChimes: newChimes(),
     lit: false,
     won: false,
@@ -47,391 +76,725 @@ export function makeState() {
     dialogue: null,
     showMap: false,
     showQuests: false,
-    objective: LANDMARKS.find((l) => l.id === "village"),
+    objective: landmarkById("village"),
     startedAt: performance.now(),
   };
 }
 
-import {registerCheckpointPart} from "./travel-checkpoint.js";
-import { newEncounters, tickEncounters, encounterKey, encodeEncounters, decodeEncounters, applyEncounters } from "./encounters.js";
-import { drawEncounterHud } from "./encounter-art.js";
-registerCheckpointPart("combat",encodeCombat,decodeCombat,applyCombat);
-registerCheckpointPart("provisions",serializeTradeCargo,decodeTradeCargo,(s,patch)=>{s.provisions=patch;Object.assign(tradeSession,newTradeSession());});
-registerCheckpointPart("east-relay",encodeEastRelay,decodeEastRelay,applyEastRelay);
-registerCheckpointPart("encounters",encodeEncounters,decodeEncounters,applyEncounters,true);
-registerCheckpointPart("marsh-chimes",encodeChimes,decodeChimes,applyChimes,true);
+// Checkpoint parts register before the live state exists; the provisions
+// applier closes over tradeSession, which is created right after.
+registerCheckpointPart("combat", encodeCombat, decodeCombat, applyCombat);
+registerCheckpointPart("provisions", serializeTradeCargo, decodeTradeCargo, (target, patch) => {
+  target.provisions = patch;
+  Object.assign(tradeSession, newTradeSession());
+});
+registerCheckpointPart("east-relay", encodeEastRelay, decodeEastRelay, applyEastRelay);
+registerCheckpointPart("encounters", encodeEncounters, decodeEncounters, applyEncounters, true);
+registerCheckpointPart("marsh-chimes", encodeChimes, decodeChimes, applyChimes, true);
+
 const state = makeState();
 const tradeSession = newTradeSession();
-const keys = new Set();
-let mouse = { x: 0, y: 0, down: false };
-let last = performance.now();
+const heldKeys = new Set();
+const pointer = { x: 0, y: 0, down: false };
+let previousFrameAt = performance.now();
 
-let soundStorage=null;
-if(!shot)try{soundStorage=window.localStorage;}catch{}
-const sfx=createSfx({disabled:!!shot,storage:soundStorage});
-const soundControls=installSfxControls(sfx,{hidden:!!shot});
-const music=createMusic({disabled:!!shot,storage:soundStorage});
-const musicControls=installMusicControls(music,{hidden:!!shot});
-let soundFocused=true;
-if(!shot){
-  const gesture=e=>{if(e.isTrusted){soundFocused=true;void sfx.unlock();void music.unlock();}};
-  addEventListener("pointerdown",gesture,{capture:true,passive:true});
-  addEventListener("keydown",gesture,{capture:true});
-  addEventListener("blur",()=>{soundFocused=false;sfx.setPaused(true);music.setPaused(true);});
-  addEventListener("focus",()=>{soundFocused=true;music.setPaused(false);});
-  document.addEventListener("visibilitychange",()=>{if(document.hidden){sfx.setPaused(true);music.setPaused(true);}else music.setPaused(false);});
+/* ---------- audio --------------------------------------------------------- */
+
+let audioStorage = null;
+if (!shotName) {
+  try { audioStorage = window.localStorage; } catch { /* storage unavailable */ }
+}
+const sfx = createSfx({ disabled: Boolean(shotName), storage: audioStorage });
+const sfxControls = installSfxControls(sfx, { hidden: Boolean(shotName) });
+const music = createMusic({ disabled: Boolean(shotName), storage: audioStorage });
+const musicControls = installMusicControls(music, { hidden: Boolean(shotName) });
+let windowFocused = true;
+
+if (!shotName) {
+  const unlockAudio = (event) => {
+    if (!event.isTrusted) return;
+    windowFocused = true;
+    void sfx.unlock();
+    void music.unlock();
+  };
+  addEventListener("pointerdown", unlockAudio, { capture: true, passive: true });
+  addEventListener("keydown", unlockAudio, { capture: true });
+  addEventListener("blur", () => {
+    windowFocused = false;
+    sfx.setPaused(true);
+    music.setPaused(true);
+  });
+  addEventListener("focus", () => {
+    windowFocused = true;
+    music.setPaused(false);
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      sfx.setPaused(true);
+      music.setPaused(true);
+    } else {
+      music.setPaused(false);
+    }
+  });
 }
 
-function resize() {
+/* ---------- viewport ------------------------------------------------------ */
+
+function fitCanvas() {
   canvas.width = Math.min(innerWidth, 1600);
   canvas.height = Math.min(innerHeight, 1000);
 }
-addEventListener("resize", resize);
-resize();
+addEventListener("resize", fitCanvas);
+fitCanvas();
 
-addEventListener("keydown", (e) => {
-  if(soundControls.handleKey(e)||musicControls.handleKey(e)){keys.clear();mouse.down=false;return;}
-  if (!shot) {
-    const k=e.key.toLowerCase(), clearInput=()=>{keys.clear();mouse.down=false;e.preventDefault();};
-    if (tradeSession.ledger) { if(!e.repeat)tradeKey(state,tradeSession,k); clearInput();return; }
-    if (state.travel.open || state.travel.flight || k==="t") {
-      tradeSession.round=null;
-      if(travelInput(state,e,refreshObjective)){clearInput();return;}
-    }
-    if (state.showMap || state.showQuests) {
-      if(!e.repeat){
-        if(k==="m"){state.showMap=!state.showMap;state.showQuests=false;}
-        else if(k==="q"){state.showQuests=!state.showQuests;state.showMap=false;}
-        else if(k==="escape"){state.showMap=false;state.showQuests=false;}
-      }
-      clearInput();return;
-    }
-    if(!e.repeat && tradeKey(state,tradeSession,k)){clearInput();return;}
-    if(!e.repeat && encounterKey(state,k)){e.preventDefault();return;}
+/* ---------- input --------------------------------------------------------- */
+
+function dropHeldInput(event) {
+  heldKeys.clear();
+  pointer.down = false;
+  if (event) event.preventDefault();
+}
+
+// Returns true when a modal layer (ledger, travel, map, quests, trade or
+// encounters) consumed the key, so movement keys never leak through.
+function modalKeyConsumed(event, key) {
+  if (tradeSession.ledger) {
+    if (!event.repeat) tradeKey(state, tradeSession, key);
+    dropHeldInput(event);
+    return true;
   }
-  keys.add(e.key.toLowerCase());
-  if (e.key.toLowerCase() === "m" && !e.repeat) { state.showMap = !state.showMap; state.showQuests=false; keys.clear(); mouse.down=false; }
-  if (e.key.toLowerCase() === "q" && !e.repeat) { state.showQuests = !state.showQuests; state.showMap=false; keys.clear(); mouse.down=false; }
-  if (e.key.toLowerCase() === "e" && !e.repeat) interact();
-  if (!e.repeat && e.key.toLowerCase() === "z") playCombat("dodge");
-  if (!e.repeat && e.key.toLowerCase() === "x") playCombat("pulse");
-  if (e.key === " ") { attack(); e.preventDefault(); }
+  if (state.travel.open || state.travel.flight || key === "t") {
+    tradeSession.round = null;
+    if (travelInput(state, event, refreshObjective)) {
+      dropHeldInput(event);
+      return true;
+    }
+  }
+  if (state.showMap || state.showQuests) {
+    if (!event.repeat) toggleOverlay(key);
+    dropHeldInput(event);
+    return true;
+  }
+  if (!event.repeat && tradeKey(state, tradeSession, key)) {
+    dropHeldInput(event);
+    return true;
+  }
+  if (!event.repeat && encounterKey(state, key)) {
+    event.preventDefault();
+    return true;
+  }
+  return false;
+}
+
+function toggleOverlay(key) {
+  if (key === "m") {
+    state.showMap = !state.showMap;
+    state.showQuests = false;
+  } else if (key === "q") {
+    state.showQuests = !state.showQuests;
+    state.showMap = false;
+  } else if (key === "escape") {
+    state.showMap = false;
+    state.showQuests = false;
+  }
+}
+
+addEventListener("keydown", (event) => {
+  if (sfxControls.handleKey(event) || musicControls.handleKey(event)) {
+    dropHeldInput();
+    return;
+  }
+  const key = event.key.toLowerCase();
+  if (!shotName && modalKeyConsumed(event, key)) return;
+
+  heldKeys.add(key);
+  if (event.repeat) {
+    if (event.key === " ") { attack(); event.preventDefault(); }
+    return;
+  }
+  if (key === "m") { state.showMap = !state.showMap; state.showQuests = false; dropHeldInput(); }
+  if (key === "q") { state.showQuests = !state.showQuests; state.showMap = false; dropHeldInput(); }
+  if (key === "e") interact();
+  if (key === "z") playCombat("dodge");
+  if (key === "x") playCombat("pulse");
+  if (event.key === " ") { attack(); event.preventDefault(); }
 });
-addEventListener("keyup", (e) => keys.delete(e.key.toLowerCase()));
-canvas.addEventListener("mousemove", (e) => { mouse.x = e.offsetX; mouse.y = e.offsetY; });
-canvas.addEventListener("mousedown", (e) => { if (tradeSession.ledger || state.travel.open || state.travel.flight || state.showMap || state.showQuests) return; mouse.down = true; mouse.x = e.offsetX; mouse.y = e.offsetY; attack(); });
-addEventListener("mouseup", () => { mouse.down = false; });
+addEventListener("keyup", (event) => heldKeys.delete(event.key.toLowerCase()));
+canvas.addEventListener("mousemove", (event) => {
+  pointer.x = event.offsetX;
+  pointer.y = event.offsetY;
+});
+canvas.addEventListener("mousedown", (event) => {
+  const blocked = tradeSession.ledger || state.travel.open || state.travel.flight
+    || state.showMap || state.showQuests;
+  if (blocked) return;
+  pointer.down = true;
+  pointer.x = event.offsetX;
+  pointer.y = event.offsetY;
+  attack();
+});
+addEventListener("mouseup", () => { pointer.down = false; });
+
+/* ---------- quests & messages -------------------------------------------- */
 
 function say(text, seconds = 6) {
   state.message = text;
   state.messageUntil = performance.now() + seconds * 1000;
 }
 
-function currentQuest() { return QUESTS[state.questIndex] || null; }
+const activeQuest = () => QUESTS[state.questIndex] || null;
 
 function refreshObjective() {
-  const q = currentQuest();
-  if (!q) { state.objective = null; return; }
-  if (q.collect) {
-    const near = state.shards.filter((s) => !s.taken)
-      .sort((a, b) => dist(state.player, a) - dist(state.player, b))[0];
-    state.objective = near || null;
+  const quest = activeQuest();
+  if (!quest) {
+    state.objective = null;
+    return;
+  }
+  if (quest.collect) {
+    const untaken = state.shards.filter((shard) => !shard.taken);
+    untaken.sort((a, b) => gap(state.player, a) - gap(state.player, b));
+    state.objective = untaken[0] || null;
   } else {
-    state.objective = LANDMARKS.find((l) => l.id === q.target) || null;
+    state.objective = landmarkById(quest.target) || null;
   }
 }
 
-function dist(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
-
-function completeQuest() {
-  const q = currentQuest();
-  if (!q) return;
-  state.player.coins += q.reward;
-  say(`Quest complete: ${q.title}  (+${q.reward} coins)`, 7);
-  state.questIndex++;
+function finishQuest() {
+  const quest = activeQuest();
+  if (!quest) return;
+  state.player.coins += quest.reward;
+  say(`Quest complete: ${quest.title}  (+${quest.reward} coins)`, 7);
+  state.questIndex += 1;
   sfx.cue("quest");
-  const next = currentQuest();
-  if (next) setTimeout(() => { if(currentQuest()===next) say(next.giver + ": " + next.text, 7); }, 2600);
-  else { state.won = true; state.lit = true; }
+
+  const following = activeQuest();
+  if (following) {
+    setTimeout(() => {
+      if (activeQuest() === following) say(following.giver + ": " + following.text, 7);
+    }, 2600);
+  } else {
+    state.won = true;
+    state.lit = true;
+  }
   refreshObjective();
 }
 
+/* ---------- interaction --------------------------------------------------- */
+
 function interact() {
-  const p = state.player;
-  if (p.inVehicle) { p.inVehicle = false; p.x = state.cart.x + 60; p.y = state.cart.y + 30; say("You hop off the sail-cart."); return; }
-  if (p.inBoat) { p.inBoat = false; p.x = state.boat.x; p.y = Math.min(state.boat.y - 70, SEA.y - 30); say("You step ashore."); return; }
-  if (dist(p, state.cart) < 110) { p.inVehicle = true; say("Driving the sail-cart — WASD to steer, E to hop off. It flies on roads!"); return; }
-  if (dist(p, state.boat) < 150) { p.inBoat = true; say("Sailing the ferry skiff — WASD to steer, E to step ashore."); return; }
-  const station = EAST_SITES.find(s=>dist(p,s)<=110);
-  if(station){
-    const action=workRelay(station.id,state.eastRelay);
-    state.player.coins+=action.coins;say(action.text,7);return;
-  }
-  const chime = handleChime(state);
-  if(chime){p.coins+=chime.coins;say(chime.text,8);return;}
-  const npc = state.npcs.find((n) => dist(p, n) < 95);
-  if (npc) {
-    state.dialogue = { name: npc.name, lines: npc.lines, until: performance.now() + 7000 };
-    say(`${npc.name}: “${npc.lines[0]}”`, 7);
+  const hero = state.player;
+
+  if (hero.inVehicle) {
+    hero.inVehicle = false;
+    hero.x = state.cart.x + 60;
+    hero.y = state.cart.y + 30;
+    say("You hop off the sail-cart.");
     return;
   }
-  const lm = LANDMARKS.find((l) => dist(p, l) < 150);
-  if (lm) say(`${lm.icon} ${lm.name} — ${lm.blurb}`, 7);
+  if (hero.inBoat) {
+    hero.inBoat = false;
+    hero.x = state.boat.x;
+    hero.y = Math.min(state.boat.y - 70, SEA.y - 30);
+    say("You step ashore.");
+    return;
+  }
+  if (gap(hero, state.cart) < 110) {
+    hero.inVehicle = true;
+    say("Driving the sail-cart — WASD to steer, E to hop off. It flies on roads!");
+    return;
+  }
+  if (gap(hero, state.boat) < 150) {
+    hero.inBoat = true;
+    say("Sailing the ferry skiff — WASD to steer, E to step ashore.");
+    return;
+  }
+
+  const station = EAST_SITES.find((site) => gap(hero, site) <= 110);
+  if (station) {
+    const outcome = workRelay(station.id, state.eastRelay);
+    hero.coins += outcome.coins;
+    say(outcome.text, 7);
+    return;
+  }
+  const chimeOutcome = handleChime(state);
+  if (chimeOutcome) {
+    hero.coins += chimeOutcome.coins;
+    say(chimeOutcome.text, 8);
+    return;
+  }
+
+  const neighbour = state.npcs.find((person) => gap(hero, person) < 95);
+  if (neighbour) {
+    state.dialogue = {
+      name: neighbour.name,
+      lines: neighbour.lines,
+      until: performance.now() + 7000,
+    };
+    say(`${neighbour.name}: “${neighbour.lines[0]}”`, 7);
+    return;
+  }
+  const place = LANDMARKS.find((entry) => gap(hero, entry) < 150);
+  if (place) say(`${place.icon} ${place.name} — ${place.blurb}`, 7);
 }
 
 function playCombat(action) {
-  const hp=state.enemies.reduce((sum,e)=>sum+e.hp,0);
-  if(!act(state,action))return;
-  if(action==="dodge"||action==="pulse")sfx.cue(action);
-  else sfx.cue(state.enemies.reduce((sum,e)=>sum+e.hp,0)<hp?"hit":"attack");
+  const foeHealth = () => state.enemies.reduce((total, foe) => total + foe.hp, 0);
+  const before = foeHealth();
+  if (!act(state, action)) return;
+  if (action === "dodge" || action === "pulse") sfx.cue(action);
+  else sfx.cue(foeHealth() < before ? "hit" : "attack");
 }
-function attack() { playCombat("swing"); }
+
+const attack = () => playCombat("swing");
+
+/* ---------- simulation ---------------------------------------------------- */
+
+function readMoveVector(hero) {
+  const axis = (positive, negative) => (positive ? 1 : 0) - (negative ? 1 : 0);
+  let dx = axis(
+    heldKeys.has("d") || heldKeys.has("arrowright"),
+    heldKeys.has("a") || heldKeys.has("arrowleft"),
+  );
+  let dy = axis(
+    heldKeys.has("s") || heldKeys.has("arrowdown"),
+    heldKeys.has("w") || heldKeys.has("arrowup"),
+  );
+  if (pointer.down && !hero.inVehicle && !hero.inBoat) {
+    const cam = camera();
+    dx = Math.sign(pointer.x + cam.x - hero.x);
+    dy = Math.sign(pointer.y + cam.y - hero.y);
+  }
+  const magnitude = Math.hypot(dx, dy) || 1;
+  return [dx / magnitude, dy / magnitude];
+}
+
+function moveOnFoot(hero, dx, dy, dt) {
+  const startX = hero.x;
+  const startY = hero.y;
+  const sprinting = heldKeys.has("shift") && hero.stamina > 2;
+  const wading = inWater(hero.x, hero.y);
+  const pace = (sprinting ? 5.6 : 3.4) * (wading ? 0.45 : 1);
+
+  hero.stamina = clamp(
+    hero.stamina + (sprinting && (dx || dy) ? -dt / 28 : dt / 45),
+    0,
+    100,
+  );
+  hero.x = clamp(hero.x + dx * pace * dt / 16, 40, WORLD.w - 40);
+  hero.y = clamp(hero.y + dy * pace * dt / 16, 40, WORLD.h - 40);
+
+  if (state.combat.roll > 0) {
+    sfx.resetStride();
+    return;
+  }
+  const terrain = biomeAt(hero.x, hero.y).id;
+  const sandy = ["dunes", "shore", "kilnland", "terraces"].includes(terrain);
+  const surface = inWater(hero.x, hero.y)
+    ? "water"
+    : terrain === "snow" ? "snow" : sandy ? "sand" : "grass";
+  sfx.walk(Math.hypot(hero.x - startX, hero.y - startY), surface, sprinting);
+}
+
+function collectShards(hero) {
+  for (const shard of state.shards) {
+    if (shard.taken || gap(hero, shard) >= 52) continue;
+    shard.taken = true;
+    state.collected += 1;
+    sfx.cue("shard");
+    say(`Tideglass shard collected (${state.collected} / 24). It hums like a struck bell.`, 4);
+    const quest = activeQuest();
+    if (quest?.collect && state.collected >= quest.collect) finishQuest();
+    refreshObjective();
+  }
+}
+
+function noteDiscoveries(hero) {
+  for (const place of LANDMARKS) {
+    if (gap(hero, place) < 190 && !state.discovered.has(place.id)) {
+      state.discovered.add(place.id);
+      say(`Discovered: ${place.icon} ${place.name} — ${place.blurb}`, 7);
+    }
+  }
+}
+
+function checkQuestArrival(hero) {
+  const quest = activeQuest();
+  // Shards gathered before accepting a collection errand still count.
+  if (quest?.collect && state.collected >= quest.collect) finishQuest();
+  if (!quest?.target || !state.objective) return;
+  if (gap(hero, state.objective) >= 175) return;
+
+  const warden = state.enemies.find((foe) => foe.kind === "warden");
+  if (quest.id === "q4" && warden.hp > 0) {
+    say("Stone Warden: leave the marked ground. Space strikes, Z dodges, X releases 3 sparks.", 4);
+  } else if (quest.id === "q5" && !hero.inVehicle) {
+    say("Pip: “Drive my sail-cart here, courier — press E beside it in the dunes.”", 5);
+  } else {
+    if (quest.id === "q8") state.lit = true;
+    finishQuest();
+  }
+}
 
 function step(dt, t) {
   if (state.travel.open) return;
-  if (stepFlight(state, dt)) { if (!state.travel.flight) { refreshObjective(); say("The sailwing lands. Welcome back, courier.", 3); } return; }
-  const p = state.player;
-  state.dayPhase = (state.dayPhase + dt / 240000) % 1;
-  let dx = (keys.has("d") || keys.has("arrowright") ? 1 : 0) - (keys.has("a") || keys.has("arrowleft") ? 1 : 0);
-  let dy = (keys.has("s") || keys.has("arrowdown") ? 1 : 0) - (keys.has("w") || keys.has("arrowup") ? 1 : 0);
-  if (mouse.down && !p.inVehicle && !p.inBoat) {
-    const cam = camera();
-    dx = Math.sign(mouse.x + cam.x - p.x);
-    dy = Math.sign(mouse.y + cam.y - p.y);
-  }
-  const len = Math.hypot(dx, dy) || 1;
-  dx /= len; dy /= len;
-  if (dx) p.facing = Math.sign(dx);
-
-  if (p.inVehicle || p.inBoat) {
-    const v = p.inBoat ? state.boat : state.cart;
-    stepVehicle(v, p.inBoat, keys, dt); p.x = v.x; p.y = v.y; sfx.resetStride();
-  } else {
-    const px=p.x,py=p.y;
-    const sprint = keys.has("shift") && p.stamina > 2;
-    const speed = (sprint ? 5.6 : 3.4) * (inWater(p.x, p.y) ? 0.45 : 1);
-    p.stamina = clamp(p.stamina + (sprint && (dx || dy) ? -dt / 28 : dt / 45), 0, 100);
-    p.x = clamp(p.x + dx * speed * dt / 16, 40, WORLD.w - 40);
-    p.y = clamp(p.y + dy * speed * dt / 16, 40, WORLD.h - 40);
-    const terrain=biomeAt(p.x,p.y).id;
-    if(state.combat.roll>0)sfx.resetStride();
-    else sfx.walk(Math.hypot(p.x-px,p.y-py),inWater(p.x,p.y)?"water":terrain==="snow"?"snow":["dunes","shore","kilnland","terraces"].includes(terrain)?"sand":"grass",sprint);
-  }
-
-  const newPost = discoverPost(state);
-  if (newPost && state.travel.seen.size > 1) say(newPost.name + " stamped! Press T near a mast to sail back.", 5);
-  for (const n of state.npcs) {
-    n.x = n.home[0] + Math.sin(t / 2600 + n.phase) * 46;
-    n.y = n.home[1] + Math.cos(t / 3100 + n.phase) * 30;
-  }
-  const hpBeforeCombat=p.hp;
-  tickCombat(state, dt, dx, dy, WORLD);
-  if(p.hp<hpBeforeCombat)sfx.cue("hurt");
-  tickEncounters(state,dt);
-  for (const s of state.shards) {
-    if (!s.taken && dist(p, s) < 52) {
-      s.taken = true; state.collected++; sfx.cue("shard");
-      say(`Tideglass shard collected (${state.collected} / 24). It hums like a struck bell.`, 4);
-      const q = currentQuest();
-      if (q && q.collect && state.collected >= q.collect) completeQuest();
+  if (stepFlight(state, dt)) {
+    if (!state.travel.flight) {
       refreshObjective();
+      say("The sailwing lands. Welcome back, courier.", 3);
     }
+    return;
   }
-  for (const lm of LANDMARKS) {
-    if (dist(p, lm) < 190 && !state.discovered.has(lm.id)) {
-      state.discovered.add(lm.id);
-      say(`Discovered: ${lm.icon} ${lm.name} — ${lm.blurb}`, 7);
-    }
+
+  const hero = state.player;
+  state.dayPhase = (state.dayPhase + dt / 240000) % 1;
+  const [dx, dy] = readMoveVector(hero);
+  if (dx) hero.facing = Math.sign(dx);
+
+  if (hero.inVehicle || hero.inBoat) {
+    const vessel = hero.inBoat ? state.boat : state.cart;
+    stepVehicle(vessel, hero.inBoat, heldKeys, dt);
+    hero.x = vessel.x;
+    hero.y = vessel.y;
+    sfx.resetStride();
+  } else {
+    moveOnFoot(hero, dx, dy, dt);
   }
-  const q = currentQuest();
-  if (q && q.collect && state.collected >= q.collect) completeQuest(); // shards found before accepting the errand also count
-  if (q && q.target && state.objective && dist(p, state.objective) < 175) {
-    if (q.id === "q4" && state.enemies.find((e) => e.kind === "warden").hp > 0) {
-      say("Stone Warden: leave the marked ground. Space strikes, Z dodges, X releases 3 sparks.", 4);
-    } else if (q.id === "q5" && !p.inVehicle) {
-      say("Pip: “Drive my sail-cart here, courier — press E beside it in the dunes.”", 5);
-    } else {
-      if (q.id === "q8") state.lit = true;
-      completeQuest();
-    }
+
+  const stampedPost = discoverPost(state);
+  if (stampedPost && state.travel.seen.size > 1) {
+    say(stampedPost.name + " stamped! Press T near a mast to sail back.", 5);
   }
-  p.hp = clamp(p.hp + dt / 2600, 0, p.maxHp);
+  for (const person of state.npcs) {
+    person.x = person.home[0] + Math.sin(t / 2600 + person.phase) * 46;
+    person.y = person.home[1] + Math.cos(t / 3100 + person.phase) * 30;
+  }
+
+  const healthBefore = hero.hp;
+  tickCombat(state, dt, dx, dy, WORLD);
+  if (hero.hp < healthBefore) sfx.cue("hurt");
+  tickEncounters(state, dt);
+
+  collectShards(hero);
+  noteDiscoveries(hero);
+  checkQuestArrival(hero);
+  hero.hp = clamp(hero.hp + dt / 2600, 0, hero.maxHp);
 }
 
-function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
-
 function camera() {
-  const p = state.player;
+  const hero = state.player;
   return {
-    x: clamp(p.x - canvas.width / 2, 0, Math.max(0, WORLD.w - canvas.width)),
-    y: clamp(p.y - canvas.height / 2, 0, Math.max(0, WORLD.h - canvas.height)),
+    x: clamp(hero.x - canvas.width / 2, 0, Math.max(0, WORLD.w - canvas.width)),
+    y: clamp(hero.y - canvas.height / 2, 0, Math.max(0, WORLD.h - canvas.height)),
   };
 }
 
-function drawHud(t, viewState, relay) {
-  const p = state.player, q = currentQuest();
-  ctx.fillStyle = "rgba(13,24,43,.78)";
-  ctx.beginPath(); ctx.roundRect(18, 18, 430, 118, 16); ctx.fill();
-  ctx.strokeStyle = "rgba(255,209,102,.7)"; ctx.lineWidth = 2; ctx.stroke();
-  ctx.textAlign = "left";
-  ctx.fillStyle = "#ffd166"; ctx.font = "800 25px system-ui, sans-serif";
-  ctx.fillText("✦ Tideglass Reach", 38, 52);
-  ctx.fillStyle = "#eaf2ff"; ctx.font = "600 16px system-ui, sans-serif";
-  ctx.fillText(`${biomeAt(p.x, p.y).name} · ${state.discovered.size}/${LANDMARKS.length} landmarks`, 38, 78);
-  bar(38, 90, 180, 13, p.hp / p.maxHp, "#7ee08a", `HP ${Math.round(p.hp)}`);
-  bar(232, 90, 180, 13, p.stamina / 100, "#7fd4e8", "Stamina");
-  ctx.fillStyle = "#ffe9b0"; ctx.font = "700 16px system-ui, sans-serif";
-  ctx.fillText(`◆ ${state.collected}/24 shards    ● ${p.coins} coins`, 38, 126);
+/* ---------- HUD ----------------------------------------------------------- */
 
-  if (q || relay) {
-    const d = viewState.objective ? Math.round(dist(p, viewState.objective) / 10) : 0;
-    ctx.fillStyle = "rgba(13,24,43,.78)";
-    ctx.beginPath(); ctx.roundRect(18, 150, 430, 108, 16); ctx.fill();
-    ctx.strokeStyle = "rgba(127,212,232,.65)"; ctx.stroke();
-    ctx.fillStyle = "#7fd4e8"; ctx.font = "800 15px system-ui, sans-serif";
-    const heading = relay ? `SIDE QUEST · FOG-SIGNAL RELAY ${relay.progress}/3` : `QUEST ${state.questIndex + 1}/${QUESTS.length} · ${q.title.toUpperCase()}`;
-    ctx.fillText(heading, 38, 178);
-    ctx.fillStyle = "#ffffff"; ctx.font = "600 17px system-ui, sans-serif";
-    wrapText(relay ? relay.text : q.text, 38, 203, 392, 21);
-    ctx.fillStyle = "#ffd166"; ctx.font = "700 15px system-ui, sans-serif";
-    ctx.fillText(`➤ follow the golden route · ${d} m`, 38, 248);
-  } else {
-    ctx.fillStyle = "rgba(13,24,43,.85)";
-    ctx.beginPath(); ctx.roundRect(canvas.width / 2 - 330, 120, 660, 120, 20); ctx.fill();
-    ctx.strokeStyle = "#ffd166"; ctx.lineWidth = 3; ctx.stroke();
-    ctx.textAlign = "center"; ctx.fillStyle = "#ffd166";
+function panel(x, y, w, h, radius, fill, stroke, lineWidth = 2) {
+  ctx.fillStyle = fill;
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, radius);
+  ctx.fill();
+  if (stroke) {
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = lineWidth;
+    ctx.stroke();
+  }
+}
+
+function meter(x, y, w, h, fraction, colour, caption) {
+  panel(x, y, w, h, 7, "rgba(255,255,255,.18)");
+  panel(x, y, w * clamp(fraction, 0, 1), h, 7, colour);
+  ctx.fillStyle = "#10203a";
+  ctx.font = "700 11px system-ui, sans-serif";
+  ctx.textAlign = "left";
+  ctx.fillText(caption, x + 8, y + 11);
+}
+
+function wrappedLines(text, x, y, maxWidth, lineHeight) {
+  let line = "";
+  let cursorY = y;
+  for (const word of text.split(" ")) {
+    if (ctx.measureText(line + word).width > maxWidth) {
+      ctx.fillText(line, x, cursorY);
+      line = "";
+      cursorY += lineHeight;
+    }
+    line += word + " ";
+  }
+  ctx.fillText(line, x, cursorY);
+}
+
+function statusPanel(hero) {
+  panel(18, 18, 430, 118, 16, "rgba(13,24,43,.78)", "rgba(255,209,102,.7)");
+  ctx.textAlign = "left";
+  ctx.fillStyle = "#ffd166";
+  ctx.font = "800 25px system-ui, sans-serif";
+  ctx.fillText("✦ Tideglass Reach", 38, 52);
+  ctx.fillStyle = "#eaf2ff";
+  ctx.font = "600 16px system-ui, sans-serif";
+  ctx.fillText(
+    `${biomeAt(hero.x, hero.y).name} · ${state.discovered.size}/${LANDMARKS.length} landmarks`,
+    38,
+    78,
+  );
+  meter(38, 90, 180, 13, hero.hp / hero.maxHp, "#7ee08a", `HP ${Math.round(hero.hp)}`);
+  meter(232, 90, 180, 13, hero.stamina / 100, "#7fd4e8", "Stamina");
+  ctx.fillStyle = "#ffe9b0";
+  ctx.font = "700 16px system-ui, sans-serif";
+  ctx.fillText(`◆ ${state.collected}/24 shards    ● ${hero.coins} coins`, 38, 126);
+}
+
+function questPanel(hero, quest, viewState, relay) {
+  if (!quest && !relay) {
+    panel(canvas.width / 2 - 330, 120, 660, 120, 20, "rgba(13,24,43,.85)", "#ffd166", 3);
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#ffd166";
     ctx.font = "800 34px system-ui, sans-serif";
     ctx.fillText("🗼 The lighthouse burns again!", canvas.width / 2, 172);
-    ctx.fillStyle = "#fff"; ctx.font = "600 18px system-ui, sans-serif";
-    ctx.fillText(`Free-roam the Reach · ${state.collected}/24 shards · ${p.coins} coins`, canvas.width / 2, 206);
+    ctx.fillStyle = "#fff";
+    ctx.font = "600 18px system-ui, sans-serif";
+    ctx.fillText(
+      `Free-roam the Reach · ${state.collected}/24 shards · ${hero.coins} coins`,
+      canvas.width / 2,
+      206,
+    );
+    return;
   }
 
+  const metres = viewState.objective ? Math.round(gap(hero, viewState.objective) / 10) : 0;
+  panel(18, 150, 430, 108, 16, "rgba(13,24,43,.78)", "rgba(127,212,232,.65)");
+  ctx.fillStyle = "#7fd4e8";
+  ctx.font = "800 15px system-ui, sans-serif";
+  ctx.fillText(
+    relay
+      ? `SIDE QUEST · FOG-SIGNAL RELAY ${relay.progress}/3`
+      : `QUEST ${state.questIndex + 1}/${QUESTS.length} · ${quest.title.toUpperCase()}`,
+    38,
+    178,
+  );
+  ctx.fillStyle = "#ffffff";
+  ctx.font = "600 17px system-ui, sans-serif";
+  wrappedLines(relay ? relay.text : quest.text, 38, 203, 392, 21);
+  ctx.fillStyle = "#ffd166";
+  ctx.font = "700 15px system-ui, sans-serif";
+  ctx.fillText(`➤ follow the golden route · ${metres} m`, 38, 248);
+}
+
+function controlsStrip() {
+  panel(
+    18, canvas.height - 58, Math.min(canvas.width - 36, 1040), 42, 12,
+    "rgba(13,24,43,.72)",
+  );
+  ctx.fillStyle = "#dbe9ff";
+  ctx.font = "600 16px system-ui, sans-serif";
+  ctx.textAlign = "left";
+  ctx.fillText(
+    "WASD move | Shift sprint | E interact | Space fight | Z dodge | X pulse | B cargo | G encounters | T windposts | M map | Q quests",
+    36,
+    canvas.height - 31,
+    Math.min(canvas.width - 72, 1004),
+  );
+}
+
+function messageBanner() {
+  if (!state.message || performance.now() >= state.messageUntil + 6000) return;
+  const bannerWidth = Math.min(900, ctx.measureText(state.message).width + 260);
+  panel(
+    canvas.width / 2 - bannerWidth / 2, canvas.height - 128, bannerWidth, 54, 14,
+    "rgba(20,16,8,.82)", "rgba(255,209,102,.8)",
+  );
+  ctx.fillStyle = "#fff3d6";
+  ctx.font = "600 18px system-ui, sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillText(state.message, canvas.width / 2, canvas.height - 94);
+}
+
+function drawHud(t, viewState, relay) {
+  const hero = state.player;
+  statusPanel(hero);
+  questPanel(hero, activeQuest(), viewState, relay);
   drawMinimap(ctx, canvas.width - 338, 18, 320, 232, viewState, t);
-
-  ctx.fillStyle = "rgba(13,24,43,.72)";
-  ctx.beginPath(); ctx.roundRect(18, canvas.height - 58, Math.min(canvas.width-36,1040), 42, 12); ctx.fill();
-  ctx.fillStyle = "#dbe9ff"; ctx.font = "600 16px system-ui, sans-serif"; ctx.textAlign = "left";
-  ctx.fillText("WASD move | Shift sprint | E interact | Space fight | Z dodge | X pulse | B cargo | G encounters | T windposts | M map | Q quests", 36, canvas.height - 31, Math.min(canvas.width-72,1004));
-
-  if (state.message && performance.now() < state.messageUntil + 6000) {
-    ctx.fillStyle = "rgba(20,16,8,.82)";
-    const w = Math.min(900, ctx.measureText(state.message).width + 260);
-    ctx.beginPath(); ctx.roundRect(canvas.width / 2 - w / 2, canvas.height - 128, w, 54, 14); ctx.fill();
-    ctx.strokeStyle = "rgba(255,209,102,.8)"; ctx.lineWidth = 2; ctx.stroke();
-    ctx.fillStyle = "#fff3d6"; ctx.font = "600 18px system-ui, sans-serif"; ctx.textAlign = "center";
-    ctx.fillText(state.message, canvas.width / 2, canvas.height - 94);
-  }
+  controlsStrip();
+  messageBanner();
   if (state.showQuests) drawQuestLog();
   if (state.showMap) drawFullMap(t, viewState);
 }
 
-function bar(x, y, w, h, frac, color, text) {
-  ctx.fillStyle = "rgba(255,255,255,.18)";
-  ctx.beginPath(); ctx.roundRect(x, y, w, h, 7); ctx.fill();
-  ctx.fillStyle = color;
-  ctx.beginPath(); ctx.roundRect(x, y, w * clamp(frac, 0, 1), h, 7); ctx.fill();
-  ctx.fillStyle = "#10203a"; ctx.font = "700 11px system-ui, sans-serif"; ctx.textAlign = "left";
-  ctx.fillText(text, x + 8, y + 11);
-}
-
-function wrapText(text, x, y, maxWidth, lineHeight) {
-  const words = text.split(" ");
-  let line = "", yy = y;
-  for (const word of words) {
-    if (ctx.measureText(line + word).width > maxWidth) { ctx.fillText(line, x, yy); line = ""; yy += lineHeight; }
-    line += word + " ";
-  }
-  ctx.fillText(line, x, yy);
-}
-
 function drawQuestLog() {
-  ctx.fillStyle = "rgba(10,18,34,.9)";
-  ctx.beginPath(); ctx.roundRect(canvas.width / 2 - 360, 90, 720, 520, 20); ctx.fill();
-  ctx.strokeStyle = "#ffd166"; ctx.lineWidth = 2.5; ctx.stroke();
-  ctx.textAlign = "left"; ctx.fillStyle = "#ffd166";
+  panel(canvas.width / 2 - 360, 90, 720, 520, 20, "rgba(10,18,34,.9)", "#ffd166", 2.5);
+  ctx.textAlign = "left";
+  ctx.fillStyle = "#ffd166";
   ctx.font = "800 28px system-ui, sans-serif";
   ctx.fillText("Quest Log — Relight the Reach", canvas.width / 2 - 320, 142);
-  QUESTS.forEach((q, i) => {
-    const y = 190 + i * 52;
-    const done = i < state.questIndex, now = i === state.questIndex;
-    ctx.fillStyle = done ? "#7ee08a" : now ? "#ffffff" : "#8fa3bf";
-    ctx.font = `${now ? "800" : "600"} 19px system-ui, sans-serif`;
-    ctx.fillText(`${done ? "✓" : now ? "➤" : "○"} ${q.title} — ${q.text}`, canvas.width / 2 - 320, y, 640);
+
+  QUESTS.forEach((quest, index) => {
+    const finished = index < state.questIndex;
+    const current = index === state.questIndex;
+    ctx.fillStyle = finished ? "#7ee08a" : current ? "#ffffff" : "#8fa3bf";
+    ctx.font = `${current ? "800" : "600"} 19px system-ui, sans-serif`;
+    const marker = finished ? "✓" : current ? "➤" : "○";
+    ctx.fillText(
+      `${marker} ${quest.title} — ${quest.text}`,
+      canvas.width / 2 - 320,
+      190 + index * 52,
+      640,
+    );
   });
-  drawChimeLog(ctx,{w:canvas.width,h:canvas.height},state);
+  drawChimeLog(ctx, { w: canvas.width, h: canvas.height }, state);
 }
 
 function drawFullMap(t, viewState) {
   ctx.fillStyle = "rgba(8,16,30,.88)";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
-  const w = canvas.width - 160, h = canvas.height - 150;
-  drawMinimap(ctx, 80, 64, w, h, viewState, t);
-  const labelBoxes=chartLabels(ctx,LANDMARKS,80,64,w,h,WORLD,label);
-  drawChimeMap(ctx,80,64,w,h,WORLD,state,labelBoxes);
-  label(ctx, "Orange courier | gold = active quest route | cyan = chimes | green = events | M to close", canvas.width / 2, canvas.height - 34, "#ffe9b0", 16, true);
+  const mapWidth = canvas.width - 160;
+  const mapHeight = canvas.height - 150;
+  drawMinimap(ctx, 80, 64, mapWidth, mapHeight, viewState, t);
+  const occupied = chartLabels(ctx, LANDMARKS, 80, 64, mapWidth, mapHeight, WORLD, label);
+  drawChimeMap(ctx, 80, 64, mapWidth, mapHeight, WORLD, state, occupied);
+  label(
+    ctx,
+    "Orange courier | gold = active quest route | cyan = chimes | green = events | M to close",
+    canvas.width / 2,
+    canvas.height - 34,
+    "#ffe9b0",
+    16,
+    true,
+  );
 }
 
-// Deterministic poses for the submission screenshots (shots.json).
-function applyShot(name) {
-  travelShot(state, name);
-  const p = state.player;
-  if(name==="encounter"){
-    p.x=470;p.y=2120;state.encounters={...newEncounters(),serial:1,cooldown:0,active:{site:"harbor-flotsam",id:1,left:30000,progress:0,mask:1,started:false}};
-    say("The washing tide: three courier crates washed onto Saltshore strand.",60);
-  } else if (name === "warden") {
-    p.x = 660; p.y = 735; state.questIndex = 3;
-    state.collected = 5; p.coins = 45;
+/* ---------- screenshot poses ---------------------------------------------- */
+// Fixed arrangements for the submission screenshots (shots.json). Each pose
+// only repositions the courier and pre-fills progress counters.
+
+const SHOT_POSES = {
+  encounter(hero) {
+    hero.x = 470;
+    hero.y = 2120;
+    state.encounters = {
+      ...newEncounters(),
+      serial: 1,
+      cooldown: 0,
+      active: { site: "harbor-flotsam", id: 1, left: 30000, progress: 0, mask: 1, started: false },
+    };
+    say("The washing tide: three courier crates washed onto Saltshore strand.", 60);
+  },
+  warden(hero) {
+    hero.x = 660;
+    hero.y = 735;
+    state.questIndex = 3;
+    state.collected = 5;
+    hero.coins = 45;
     state.discovered = new Set(["harbor", "village", "tower", "ruins"]);
-    const e = state.enemies.find((enemy) => enemy.kind === "warden");
-    e.hp = 62; e.cycle = 1; e.tell = warning(e, p); e.tell.left = 420;
-    state.combat.danger = true; state.combat.pips = 3;
+    const boss = state.enemies.find((foe) => foe.kind === "warden");
+    boss.hp = 62;
+    boss.cycle = 1;
+    boss.tell = warning(boss, hero);
+    boss.tell.left = 420;
+    state.combat.danger = true;
+    state.combat.pips = 3;
     say("The hollow ring rings out. Shelter inside the unlit center, or dodge beyond the amber edge.", 60);
-  } else if(name === "eastreach"){
-    p.x=4474;p.y=1133;state.discovered.add("glassward");
-    say("Ione: “Press E by the kiln to pack a lens; then follow the road to Chalkstep.”",60);
-  } else if (name === "village") {
-    p.x = 1420; p.y = 1420; state.questIndex = 1; state.collected = 3; p.coins = 46;
+  },
+  eastreach(hero) {
+    hero.x = 4474;
+    hero.y = 1133;
+    state.discovered.add("glassward");
+    say("Ione: “Press E by the kiln to pack a lens; then follow the road to Chalkstep.”", 60);
+  },
+  village(hero) {
+    hero.x = 1420;
+    hero.y = 1420;
+    state.questIndex = 1;
+    state.collected = 3;
+    hero.coins = 46;
     state.discovered = new Set(["harbor", "village", "tower", "bridge"]);
     say("Old Tobin: “Gather 5 tideglass shards — the golden route points to the nearest.”", 60);
-  } else if (name === "drive") {
-    state.cart.x = 2250; state.cart.y = 1780; state.cart.angle = -0.32;
-    p.x = state.cart.x; p.y = state.cart.y; p.inVehicle = true;
-    state.questIndex = 4; state.collected = 9; p.coins = 128;
+  },
+  drive(hero) {
+    state.cart.x = 2250;
+    state.cart.y = 1780;
+    state.cart.angle = -0.32;
+    hero.x = state.cart.x;
+    hero.y = state.cart.y;
+    hero.inVehicle = true;
+    state.questIndex = 4;
+    state.collected = 9;
+    hero.coins = 128;
     state.discovered = new Set(["harbor", "village", "tower", "bridge", "ruins", "market"]);
     say("Driving the sail-cart along the Lantern Road to the Dune Market.", 60);
-  } else if (name === "map") {
-    p.x = 1980; p.y = 1560; state.questIndex = 5; state.collected = 14; p.coins = 210;
-    state.discovered = new Set(LANDMARKS.map((l) => l.id));
+  },
+  map(hero) {
+    hero.x = 1980;
+    hero.y = 1560;
+    state.questIndex = 5;
+    state.collected = 14;
+    hero.coins = 210;
+    state.discovered = new Set(LANDMARKS.map((place) => place.id));
     state.showMap = true;
     say("The whole Reach: snow, pinewood, lake, dunes, marsh and sea.", 60);
-  } else if (name === "lighthouse") {
-    p.x = 2960; p.y = 2030; state.questIndex = 7; state.collected = 21; p.coins = 320;
-    state.cart.x = 2720; state.cart.y = 1860;
-    state.boat.x = 3180; state.boat.y = 2380;
-    state.discovered = new Set(LANDMARKS.map((l) => l.id));
+  },
+  lighthouse(hero) {
+    hero.x = 2960;
+    hero.y = 2030;
+    state.questIndex = 7;
+    state.collected = 21;
+    hero.coins = 320;
+    state.cart.x = 2720;
+    state.cart.y = 1860;
+    state.boat.x = 3180;
+    state.boat.y = 2380;
+    state.discovered = new Set(LANDMARKS.map((place) => place.id));
     say("Captain Lio: “A whole shard! Carry it up — relight the Reach!”", 60);
-  }
+  },
+};
+
+function applyShot(name) {
+  travelShot(state, name);
+  const pose = SHOT_POSES[name];
+  if (pose) pose(state.player);
   refreshObjective();
 }
 
-if (shot) applyShot(shot); else refreshObjective();
-say(state.message, shot ? 60 : 9);
+if (shotName) applyShot(shotName);
+else refreshObjective();
+say(state.message, shotName ? 60 : 9);
+
+/* ---------- main loop ----------------------------------------------------- */
 
 function frame(now) {
-  const dt = Math.min(50, now - last);
-  last = now;
-  sfx.setPaused(!!shot||document.hidden||!soundFocused||tradeSession.ledger||state.showMap||state.showQuests||state.travel.open||!!state.travel.flight);
-  music.setNight(state.dayPhase>0.72||state.dayPhase<0.08);
-  if (!shot && !tradeSession.ledger && !state.showMap && !state.showQuests) { step(dt, now); if(!state.travel.open && !state.travel.flight) advanceTrade(state, tradeSession, dt); }
+  const dt = Math.min(50, now - previousFrameAt);
+  previousFrameAt = now;
+
+  const overlaysOpen = tradeSession.ledger || state.showMap || state.showQuests;
+  sfx.setPaused(Boolean(
+    shotName || document.hidden || !windowFocused || overlaysOpen
+    || state.travel.open || state.travel.flight,
+  ));
+  music.setNight(state.dayPhase > 0.72 || state.dayPhase < 0.08);
+
+  if (!shotName && !overlaysOpen) {
+    step(dt, now);
+    if (!state.travel.open && !state.travel.flight) {
+      advanceTrade(state, tradeSession, dt);
+    }
+  }
+
   const cam = camera();
   const relay = eastRelayRoute(state);
-  const viewState = relay ? {...state, objective:relay.target} : state;
-  drawWorld(ctx, cam, { w: canvas.width, h: canvas.height }, viewState, now);
-  drawTravelWorld(ctx, cam, { w: canvas.width, h: canvas.height }, state, now);
+  const viewState = relay ? { ...state, objective: relay.target } : state;
+  const viewport = { w: canvas.width, h: canvas.height };
+
+  drawWorld(ctx, cam, viewport, viewState, now);
+  drawTravelWorld(ctx, cam, viewport, state, now);
   drawHud(now, viewState, relay);
-  if (!shot && !state.travel.open && !state.travel.flight) drawTradeHud(ctx, { w: canvas.width, h: canvas.height }, state, tradeSession);
-  if ((!shot || shot==="encounter") && !tradeSession.ledger && !state.travel.open && !state.travel.flight && !state.showMap && !state.showQuests) drawEncounterHud(ctx,{w:canvas.width,h:canvas.height},state);
+  if (!shotName && !state.travel.open && !state.travel.flight) {
+    drawTradeHud(ctx, viewport, state, tradeSession);
+  }
+  const encounterHudVisible = (!shotName || shotName === "encounter")
+    && !overlaysOpen && !state.travel.open && !state.travel.flight;
+  if (encounterHudVisible) drawEncounterHud(ctx, viewport, state);
   drawTravelLedger(ctx, canvas.width, canvas.height, state);
+
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);

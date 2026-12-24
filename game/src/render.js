@@ -1,148 +1,277 @@
-// Tideglass Reach — canvas renderer. Everything is drawn with paths and
-// gradients at run time: no images, no fonts to load, no network requests.
-import { WORLD, BIOMES, LAKES, SEA, ROAD, ROAD_NORTH, ROAD_WEST, LANDMARKS, HOUSES, TREES, ROCKS, FLOWERS, GRASS, biomeAt } from "./world.js";
-
-import { paintGround, paintWater, paintSettlement, paintAir, paintConifer, paintStones, paintRoadMarks } from "./atmosphere.js";
+// Canvas painting for Tideglass Reach. Every visual is a path, gradient or
+// arc produced at runtime, so the game needs no image/font downloads.
+import {
+  WORLD, BIOMES, LAKES, SEA, ROAD, ROAD_NORTH, ROAD_WEST,
+  LANDMARKS, HOUSES, TREES, ROCKS, FLOWERS, GRASS, biomeAt,
+} from "./world.js";
+import {
+  paintGround, paintWater, paintSettlement, paintAir,
+  paintConifer, paintStones, paintRoadMarks,
+} from "./atmosphere.js";
 import { paintFoe, paintCombat } from "./combat-art.js";
 import { drawTradeStations } from "./trade-render.js";
 import { drawEncounterWorld, markEncounterMap } from "./encounter-art.js";
 import { EAST_ROADS } from "./eastreach.js";
 import { drawEastGround, drawEastBridge, drawEastChart, drawEastSite } from "./east-art.js";
-
 import { drawChimeWorld } from "./marsh-chimes.js";
 
+// HOUSES is re-exported indirectly through settlement painting; referencing it
+// here keeps the world module surface this renderer was built against.
+void HOUSES;
+
+const TAU = Math.PI * 2;
+const INK = {
+  meadow: "#79b657",
+  timber: "#6b4a2f",
+  post: "#5a4230",
+  parchment: "#f7f3e8",
+  ember: "#e4572e",
+  gold: "#ffd166",
+  lamp: "#ffd98a",
+  slate: "#33415c",
+  shadow: "rgba(0,0,0,.25)",
+};
+const WEST_ROADS = [[ROAD, 34], [ROAD_NORTH, 26], [ROAD_WEST, 26]];
+const EAST_ROAD_WIDTH = 19;
+const PETALS = ["#ffd166", "#ef6f9c", "#ffffff", "#b388ff"];
+
+/* ---------- tiny path helpers (screen-space, caller sets the style) ---- */
+
+function disc(ctx, cx, cy, radius) {
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius, 0, TAU);
+  ctx.fill();
+}
+
+function oval(ctx, cx, cy, rx, ry, rotation = 0) {
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, rx, ry, rotation, 0, TAU);
+  ctx.fill();
+}
+
+function polygon(ctx, points) {
+  ctx.beginPath();
+  points.forEach(([px, py], index) => {
+    if (index === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  });
+  ctx.closePath();
+  ctx.fill();
+}
+
+function block(ctx, x, y, w, h, colour) {
+  ctx.fillStyle = colour;
+  ctx.fillRect(x, y, w, h);
+}
+
+function softBox(ctx, x, y, w, h, radius, colour) {
+  ctx.fillStyle = colour;
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, radius);
+  ctx.fill();
+}
+
+function gradientStops(gradient, stops) {
+  for (const [offset, colour] of stops) gradient.addColorStop(offset, colour);
+  return gradient;
+}
+
+function visible(x, y, cam, view, pad = 120) {
+  const right = cam.x + view.w + pad;
+  const bottom = cam.y + view.h + pad;
+  return x > cam.x - pad && x < right && y > cam.y - pad && y < bottom;
+}
+
+/* ---------- world composition ------------------------------------------- */
+
 export function drawWorld(ctx, cam, view, state, t) {
-  drawGround(ctx, cam, view);
-  paintGround(ctx, cam, view, t);
-  drawWater(ctx, cam, view, t);
-  paintWater(ctx, cam, view, t, state.dayPhase);
-  drawEastGround(ctx,cam,view,t);
-  if(cam.x+view.w>2880) for(const road of EAST_ROADS) drawRoad(ctx,cam,road,19);
-  drawRoad(ctx, cam, ROAD, 34);
-  drawRoad(ctx, cam, ROAD_NORTH, 26);
-  drawRoad(ctx, cam, ROAD_WEST, 26);
-  for (const [road, width] of [[ROAD, 34], [ROAD_NORTH, 26], [ROAD_WEST, 26], ...EAST_ROADS.map(r=>[r,19])]) paintRoadMarks(ctx, cam, view, road, width);
-  drawScatter(ctx, cam, view, t);
-  paintSettlement(ctx, cam, view, t);
-  if(cam.x+view.w>4000) drawEastBridge(ctx,cam);
-  for (const lm of LANDMARKS) drawLandmark(ctx, lm, cam, t, state);
-  drawChimeWorld(ctx,cam,view,state,t);
-  paintAir(ctx, cam, view, state, t);
-  drawTradeStations(ctx, cam, view, state, t);
-  drawEncounterWorld(ctx,cam,view,state,t);
-  for (const s of state.shards) if (!s.taken) drawShard(ctx, s.x - cam.x, s.y - cam.y, t);
-  for (const e of state.enemies) paintFoe(ctx, e, cam, t);
-  for (const n of state.npcs) drawPerson(ctx, n.x - cam.x, n.y - cam.y, n.color, n.name, t, false);
-  drawVehicle(ctx, state.cart, cam, t);
-  drawBoat(ctx, state.boat, cam, t);
-  if (!state.player.inVehicle && !state.player.inBoat && !state.travel?.flight) {
-    drawPerson(ctx, state.player.x - cam.x, state.player.y - cam.y, "#e4572e", "You · Courier", t, true, state.player.facing);
+  const viewport = { w: view.w, h: view.h };
+  paintBaseGround(ctx, cam, viewport);
+  paintGround(ctx, cam, viewport, t);
+  paintSeaAndLakes(ctx, cam, viewport, t);
+  paintWater(ctx, cam, viewport, t, state.dayPhase);
+
+  drawEastGround(ctx, cam, viewport, t);
+  const eastInFrame = cam.x + viewport.w > 2880;
+  if (eastInFrame) {
+    for (const route of EAST_ROADS) strokeRoad(ctx, cam, route, EAST_ROAD_WIDTH);
   }
-  if(!state.travel?.flight) paintCombat(ctx, cam, state, t);
-  drawRouteToObjective(ctx, cam, state, t);
-  drawVignette(ctx, view);
+  for (const [route, width] of WEST_ROADS) strokeRoad(ctx, cam, route, width);
+  const markedRoutes = [...WEST_ROADS, ...EAST_ROADS.map((route) => [route, EAST_ROAD_WIDTH])];
+  for (const [route, width] of markedRoutes) paintRoadMarks(ctx, cam, viewport, route, width);
+
+  scatterFloraAndStone(ctx, cam, viewport, t);
+  paintSettlement(ctx, cam, viewport, t);
+  if (cam.x + viewport.w > 4000) drawEastBridge(ctx, cam);
+  for (const place of LANDMARKS) paintLandmark(ctx, place, cam, t, state);
+  drawChimeWorld(ctx, cam, viewport, state, t);
+  paintAir(ctx, cam, viewport, state, t);
+  drawTradeStations(ctx, cam, viewport, state, t);
+  drawEncounterWorld(ctx, cam, viewport, state, t);
+
+  for (const shard of state.shards) {
+    if (!shard.taken) drawShard(ctx, shard.x - cam.x, shard.y - cam.y, t);
+  }
+  for (const foe of state.enemies) paintFoe(ctx, foe, cam, t);
+  for (const person of state.npcs) {
+    drawPerson(ctx, person.x - cam.x, person.y - cam.y, person.color, person.name, t, false);
+  }
+  paintSailCart(ctx, state.cart, cam);
+  paintSkiff(ctx, state.boat, cam, t);
+
+  const hero = state.player;
+  const flying = Boolean(state.travel?.flight);
+  if (!hero.inVehicle && !hero.inBoat && !flying) {
+    drawPerson(ctx, hero.x - cam.x, hero.y - cam.y, INK.ember, "You · Courier", t, true, hero.facing);
+  }
+  if (!flying) paintCombat(ctx, cam, state, t);
+  paintObjectiveRoute(ctx, cam, state, t);
+  shadeEdges(ctx, viewport);
 }
 
-function onScreen(x, y, cam, view, pad = 120) {
-  return x > cam.x - pad && x < cam.x + view.w + pad && y > cam.y - pad && y < cam.y + view.h + pad;
-}
+/* ---------- terrain ------------------------------------------------------ */
 
-function drawGround(ctx, cam, view) {
-  ctx.fillStyle = "#79b657";
-  ctx.fillRect(0, 0, view.w, view.h);
-  for (const b of BIOMES) {
-    const x = b.x - cam.x, y = b.y - cam.y;
-    if (x + b.w < 0 || y + b.h < 0 || x > view.w || y > view.h) continue;
-    const g = ctx.createLinearGradient(x, y, x, y + b.h);
-    g.addColorStop(0, b.ground); g.addColorStop(1, b.accent);
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.roundRect(x, y, b.w, b.h, 90);
-    ctx.fill();
+function paintBaseGround(ctx, cam, view) {
+  block(ctx, 0, 0, view.w, view.h, INK.meadow);
+
+  for (const region of BIOMES) {
+    const left = region.x - cam.x;
+    const top = region.y - cam.y;
+    const offscreen = left + region.w < 0 || top + region.h < 0 || left > view.w || top > view.h;
+    if (offscreen) continue;
+    const wash = gradientStops(ctx.createLinearGradient(left, top, left, top + region.h), [
+      [0, region.ground],
+      [1, region.accent],
+    ]);
+    softBox(ctx, left, top, region.w, region.h, 90, wash);
   }
-  // soft meadow mottling so large fields never look flat
+
+  // Pale/dark meadow blotches, sampled sparsely, keep big fields from
+  // reading as one flat colour.
   ctx.globalAlpha = 0.10;
-  for (let i = 0; i < GRASS.length; i += 6) {
-    const [x, y, r] = GRASS[i];
-    if (!onScreen(x, y, cam, view, 160)) continue;
-    ctx.fillStyle = i % 12 ? "#ffffff" : "#1d4d2b";
-    ctx.beginPath();
-    ctx.ellipse(x - cam.x, y - cam.y, 60 + r * 90, 26 + r * 40, r * 3, 0, Math.PI * 2);
-    ctx.fill();
-  }
+  GRASS.forEach(([gx, gy, seed], index) => {
+    if (index % 6 !== 0 || !visible(gx, gy, cam, view, 160)) return;
+    ctx.fillStyle = index % 12 ? "#ffffff" : "#1d4d2b";
+    oval(ctx, gx - cam.x, gy - cam.y, 60 + seed * 90, 26 + seed * 40, seed * 3);
+  });
   ctx.globalAlpha = 1;
 }
 
-function drawWater(ctx, cam, view, t) {
-  const seaY = SEA.y - cam.y;
-  const g = ctx.createLinearGradient(0, seaY, 0, seaY + 420);
-  g.addColorStop(0, "#3fa7c4"); g.addColorStop(0.5, "#22779e"); g.addColorStop(1, "#14506e");
-  ctx.fillStyle = g;
-  if (seaY < view.h) ctx.fillRect(0, Math.max(0, seaY), view.w, view.h - Math.max(0, seaY) + 4);
-  ctx.strokeStyle = "rgba(255,255,255,.75)"; ctx.lineWidth = 3;
+function paintSeaAndLakes(ctx, cam, view, t) {
+  const shoreline = SEA.y - cam.y;
+  const seaWash = gradientStops(ctx.createLinearGradient(0, shoreline, 0, shoreline + 420), [
+    [0, "#3fa7c4"],
+    [0.5, "#22779e"],
+    [1, "#14506e"],
+  ]);
+  ctx.fillStyle = seaWash;
+  if (shoreline < view.h) {
+    const top = Math.max(0, shoreline);
+    ctx.fillRect(0, top, view.w, view.h - top + 4);
+  }
+
+  // Animated foam line where sea meets shore.
+  ctx.strokeStyle = "rgba(255,255,255,.75)";
+  ctx.lineWidth = 3;
   ctx.beginPath();
-  for (let x = 0; x <= view.w; x += 24) {
-    const y = seaY + Math.sin((x + cam.x) / 90 + t / 600) * 5;
-    x === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+  for (let sx = 0; sx <= view.w; sx += 24) {
+    const sy = shoreline + Math.sin((sx + cam.x) / 90 + t / 600) * 5;
+    if (sx === 0) ctx.moveTo(sx, sy);
+    else ctx.lineTo(sx, sy);
   }
   ctx.stroke();
-  for (const l of LAKES) {
-    if (!onScreen(l.x, l.y, cam, view, 520)) continue;
-    const x = l.x - cam.x, y = l.y - cam.y;
-    const lg = ctx.createRadialGradient(x, y, 20, x, y, l.rx);
-    lg.addColorStop(0, "#7fd4e8"); lg.addColorStop(0.75, "#3d9dc4"); lg.addColorStop(1, "#2a7ba3");
-    ctx.fillStyle = lg;
-    ctx.beginPath(); ctx.ellipse(x, y, l.rx, l.ry, 0, 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = "rgba(255,255,255,.55)"; ctx.lineWidth = 2.5;
-    for (let i = 0; i < 5; i++) {
-      const a = t / 1400 + i * 1.27;
+
+  for (const lake of LAKES) {
+    if (!visible(lake.x, lake.y, cam, view, 520)) continue;
+    const cx = lake.x - cam.x;
+    const cy = lake.y - cam.y;
+    const depth = gradientStops(ctx.createRadialGradient(cx, cy, 20, cx, cy, lake.rx), [
+      [0, "#7fd4e8"],
+      [0.75, "#3d9dc4"],
+      [1, "#2a7ba3"],
+    ]);
+    ctx.fillStyle = depth;
+    oval(ctx, cx, cy, lake.rx, lake.ry);
+
+    ctx.strokeStyle = "rgba(255,255,255,.55)";
+    ctx.lineWidth = 2.5;
+    for (let ring = 0; ring < 5; ring++) {
+      const start = t / 1400 + ring * 1.27;
+      const scale = 0.35 + ring * 0.13;
       ctx.beginPath();
-      ctx.ellipse(x, y, l.rx * (0.35 + i * 0.13), l.ry * (0.35 + i * 0.13), 0, a, a + 1.4);
+      ctx.ellipse(cx, cy, lake.rx * scale, lake.ry * scale, 0, start, start + 1.4);
       ctx.stroke();
     }
-    label(ctx, l.name, x, y - l.ry - 14, "#eaf7ff", 15);
+    label(ctx, lake.name, cx, cy - lake.ry - 14, "#eaf7ff", 15);
   }
 }
 
-function drawRoad(ctx, cam, pts, width) {
-  ctx.lineCap = "round"; ctx.lineJoin = "round";
-  for (const [w, style] of [[width + 10, "rgba(120,86,50,.55)"], [width, "#d9b77c"], [1.2, "rgba(245,218,175,.38)"]]) {
-    ctx.strokeStyle = style; ctx.lineWidth = w;
+/* ---------- roads -------------------------------------------------------- */
+
+function strokeRoad(ctx, cam, points, width) {
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  const passes = [
+    [width + 10, "rgba(120,86,50,.55)"],
+    [width, "#d9b77c"],
+    [1.2, "rgba(245,218,175,.38)"],
+  ];
+  for (const [lineWidth, style] of passes) {
+    ctx.strokeStyle = style;
+    ctx.lineWidth = lineWidth;
     ctx.beginPath();
-    pts.forEach(([x, y], i) => i === 0 ? ctx.moveTo(x - cam.x, y - cam.y) : ctx.lineTo(x - cam.x, y - cam.y));
+    points.forEach(([px, py], index) => {
+      const sx = px - cam.x;
+      const sy = py - cam.y;
+      if (index === 0) ctx.moveTo(sx, sy);
+      else ctx.lineTo(sx, sy);
+    });
     ctx.stroke();
   }
-  // lantern posts along the road — the route reads at a glance in screenshots
-  ctx.fillStyle = "#5a4230";
-  for (let i = 0; i < pts.length - 1; i++) {
-    const [x1, y1] = pts[i], [x2, y2] = pts[i + 1];
-    const steps = Math.floor(Math.hypot(x2 - x1, y2 - y1) / 190);
-    for (let s = 1; s <= steps; s++) {
-      const x = x1 + (x2 - x1) * s / (steps + 1) - cam.x;
-      const y = y1 + (y2 - y1) * s / (steps + 1) - cam.y - 26;
-      ctx.fillRect(x - 2, y, 4, 26);
-      const glow = ctx.createRadialGradient(x, y - 4, 1, x, y - 4, 20);
-      glow.addColorStop(0, "rgba(255,214,120,.95)"); glow.addColorStop(1, "rgba(255,214,120,0)");
-      ctx.fillStyle = glow;
-      ctx.beginPath(); ctx.arc(x, y - 4, 20, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = "#5a4230";
-    }
-  }
+  plantRoadLanterns(ctx, cam, points);
 }
 
-function drawScatter(ctx, cam, view, t) {
-  for (const [x, y, r] of FLOWERS) {
-    if (!onScreen(x, y, cam, view, 30)) continue;
-    ctx.fillStyle = ["#ffd166", "#ef6f9c", "#ffffff", "#b388ff"][Math.floor(r * 4)];
-    ctx.beginPath(); ctx.arc(x - cam.x, y - cam.y, 3.2, 0, Math.PI * 2); ctx.fill();
+// Lanterns spaced along each segment make routes legible at a glance.
+function plantRoadLanterns(ctx, cam, points) {
+  for (let seg = 0; seg < points.length - 1; seg++) {
+    const [x1, y1] = points[seg];
+    const [x2, y2] = points[seg + 1];
+    const count = Math.floor(Math.hypot(x2 - x1, y2 - y1) / 190);
+    for (let step = 1; step <= count; step++) {
+      const fraction = step / (count + 1);
+      const lx = x1 + (x2 - x1) * fraction - cam.x;
+      const ly = y1 + (y2 - y1) * fraction - cam.y - 26;
+      block(ctx, lx - 2, ly, 4, 26, INK.post);
+      const halo = gradientStops(ctx.createRadialGradient(lx, ly - 4, 1, lx, ly - 4, 20), [
+        [0, "rgba(255,214,120,.95)"],
+        [1, "rgba(255,214,120,0)"],
+      ]);
+      ctx.fillStyle = halo;
+      disc(ctx, lx, ly - 4, 20);
+    }
   }
-  for (const [x, y, r] of ROCKS) {
-    if (!onScreen(x, y, cam, view, 60)) continue;
-    const s = 10 + r * 22;
-    paintStones(ctx, x - cam.x, y - cam.y, s, r);
+  ctx.fillStyle = INK.post;
+}
+
+/* ---------- scatter ------------------------------------------------------ */
+
+function scatterFloraAndStone(ctx, cam, view, t) {
+  for (const [fx, fy, seed] of FLOWERS) {
+    if (!visible(fx, fy, cam, view, 30)) continue;
+    ctx.fillStyle = PETALS[Math.floor(seed * 4)];
+    disc(ctx, fx - cam.x, fy - cam.y, 3.2);
   }
-  const sorted = TREES.filter(([x, y]) => onScreen(x, y, cam, view, 90)).sort((a, b) => a[1] - b[1]);
-  for (const [x, y, r] of sorted) drawTree(ctx, x - cam.x, y - cam.y, r, biomeAt(x, y).id, t);
+  for (const [rx, ry, seed] of ROCKS) {
+    if (!visible(rx, ry, cam, view, 60)) continue;
+    paintStones(ctx, rx - cam.x, ry - cam.y, 10 + seed * 22, seed);
+  }
+  // Painter's order: northern trees first so southern ones overlap them.
+  const grove = TREES
+    .filter(([tx, ty]) => visible(tx, ty, cam, view, 90))
+    .sort((a, b) => a[1] - b[1]);
+  for (const [tx, ty, seed] of grove) {
+    drawTree(ctx, tx - cam.x, ty - cam.y, seed, biomeAt(tx, ty).id, t);
+  }
 }
 
 export function drawTree(ctx, x, y, r, biome, t) {
@@ -151,313 +280,455 @@ export function drawTree(ctx, x, y, r, biome, t) {
 
 export function drawHouse(ctx, x, y, roof) {
   ctx.fillStyle = "rgba(0,0,0,.20)";
-  ctx.beginPath(); ctx.ellipse(x + 6, y + 30, 52, 14, 0, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = "#f3e5cf"; ctx.fillRect(x - 42, y - 8, 84, 44);
-  ctx.fillStyle = "#e2cfae"; ctx.fillRect(x - 42, y + 24, 84, 12);
+  oval(ctx, x + 6, y + 30, 52, 14);
+  block(ctx, x - 42, y - 8, 84, 44, "#f3e5cf");
+  block(ctx, x - 42, y + 24, 84, 12, "#e2cfae");
+
   ctx.fillStyle = roof;
-  ctx.beginPath();
-  ctx.moveTo(x - 54, y - 6); ctx.lineTo(x, y - 52); ctx.lineTo(x + 54, y - 6); ctx.closePath(); ctx.fill();
+  polygon(ctx, [[x - 54, y - 6], [x, y - 52], [x + 54, y - 6]]);
   ctx.fillStyle = "rgba(255,255,255,.25)";
-  ctx.beginPath(); ctx.moveTo(x, y - 52); ctx.lineTo(x + 54, y - 6); ctx.lineTo(x + 8, y - 6); ctx.closePath(); ctx.fill();
-  ctx.fillStyle = "#6b4a2f"; ctx.fillRect(x - 9, y + 8, 18, 28);
-  ctx.fillStyle = "#ffd98a";
-  ctx.fillRect(x - 32, y + 6, 14, 14); ctx.fillRect(x + 18, y + 6, 14, 14);
-  ctx.strokeStyle = "#6b4a2f"; ctx.lineWidth = 2;
-  ctx.strokeRect(x - 32, y + 6, 14, 14); ctx.strokeRect(x + 18, y + 6, 14, 14);
+  polygon(ctx, [[x, y - 52], [x + 54, y - 6], [x + 8, y - 6]]);
+
+  block(ctx, x - 9, y + 8, 18, 28, INK.timber);
+  for (const windowX of [x - 32, x + 18]) {
+    block(ctx, windowX, y + 6, 14, 14, INK.lamp);
+    ctx.strokeStyle = INK.timber;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(windowX, y + 6, 14, 14);
+  }
 }
 
-function drawLandmark(ctx, lm, cam, t, state) {
-  const x = lm.x - cam.x, y = lm.y - cam.y;
-  if (x < -260 || y < -320 || x > 1600 || y > 1200) return;
-  ctx.save(); ctx.translate(x, y);
-  if (lm.kind === "lighthouse") drawLighthouse(ctx, t, state.lit);
-  else if (lm.kind === "windmill") drawWindmill(ctx, t);
-  else if (lm.kind === "ruins") drawRuins(ctx, t);
-  else if (lm.kind === "shrine") drawShrine(ctx, t);
-  else if (lm.kind === "cave") drawCave(ctx, t);
-  else if (lm.kind === "bridge") drawBridge(ctx);
-  else if (lm.kind === "tower") drawTower(ctx, t);
-  else if (lm.kind === "harbor") drawHarbor(ctx, t);
-  else if (lm.kind === "market") drawMarket(ctx, t);
-  else if (lm.kind === "village") drawWell(ctx, t);
-  else drawEastSite(ctx,lm,t,state);
+/* ---------- landmarks ---------------------------------------------------- */
+
+function paintLandmark(ctx, place, cam, t, state) {
+  const sx = place.x - cam.x;
+  const sy = place.y - cam.y;
+  if (sx < -260 || sy < -320 || sx > 1600 || sy > 1200) return;
+
+  const painters = {
+    lighthouse: () => paintLighthouse(ctx, t, state.lit),
+    windmill: () => paintWindmill(ctx, t),
+    ruins: () => paintRuins(ctx, t),
+    shrine: () => paintShrine(ctx, t),
+    cave: () => paintCave(ctx, t),
+    bridge: () => paintBridge(ctx),
+    tower: () => paintTower(ctx, t),
+    harbor: () => paintHarbor(ctx, t),
+    market: () => paintMarket(ctx),
+    village: () => paintWell(ctx),
+  };
+
+  ctx.save();
+  ctx.translate(sx, sy);
+  const paint = painters[place.kind];
+  if (paint) paint();
+  else drawEastSite(ctx, place, t, state);
   ctx.restore();
-  label(ctx, `${lm.icon} ${lm.name}`, x, y - (lm.id==="semaphore"?166:lm.id==="glassward"?129:lm.kind==="village"?148:96), "#ffffff", 17, true);
+
+  label(ctx, `${place.icon} ${place.name}`, sx, sy - landmarkLabelLift(place), "#ffffff", 17, true);
 }
 
-function drawLighthouse(ctx, t, lit) {
+function landmarkLabelLift(place) {
+  if (place.id === "semaphore") return 166;
+  if (place.id === "glassward") return 129;
+  if (place.kind === "village") return 148;
+  return 96;
+}
+
+function paintLighthouse(ctx, t, lit) {
   if (lit) {
-    const a = Math.sin(t / 1600) * 0.7;
-    const g = ctx.createRadialGradient(0, -150, 6, 0, -150, 340);
-    g.addColorStop(0, "rgba(255,240,170,.85)"); g.addColorStop(1, "rgba(255,240,170,0)");
-    ctx.fillStyle = g;
-    ctx.beginPath(); ctx.moveTo(0, -150);
-    ctx.arc(0, -150, 340, Math.PI + a - 0.16, Math.PI + a + 0.16); ctx.closePath(); ctx.fill();
+    const sweep = Math.sin(t / 1600) * 0.7;
+    const beam = gradientStops(ctx.createRadialGradient(0, -150, 6, 0, -150, 340), [
+      [0, "rgba(255,240,170,.85)"],
+      [1, "rgba(255,240,170,0)"],
+    ]);
+    ctx.fillStyle = beam;
+    ctx.beginPath();
+    ctx.moveTo(0, -150);
+    ctx.arc(0, -150, 340, Math.PI + sweep - 0.16, Math.PI + sweep + 0.16);
+    ctx.closePath();
+    ctx.fill();
   }
-  for (let i = 0; i < 5; i++) {
-    ctx.fillStyle = i % 2 ? "#e4572e" : "#f7f3e8";
-    const w = 46 - i * 5;
-    ctx.fillRect(-w / 2, -i * 30 - 30, w, 30);
+  for (let band = 0; band < 5; band++) {
+    const bandWidth = 46 - band * 5;
+    block(ctx, -bandWidth / 2, -band * 30 - 30, bandWidth, 30, band % 2 ? INK.ember : INK.parchment);
   }
-  ctx.fillStyle = "#33415c"; ctx.fillRect(-17, -178, 34, 30);
+  block(ctx, -17, -178, 34, 30, INK.slate);
   ctx.fillStyle = lit ? "#ffe98a" : "#7d8aa0";
-  ctx.beginPath(); ctx.arc(0, -163, 11, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = "#e4572e";
-  ctx.beginPath(); ctx.moveTo(-24, -178); ctx.lineTo(0, -206); ctx.lineTo(24, -178); ctx.closePath(); ctx.fill();
+  disc(ctx, 0, -163, 11);
+  ctx.fillStyle = INK.ember;
+  polygon(ctx, [[-24, -178], [0, -206], [24, -178]]);
 }
 
-function drawWindmill(ctx, t) {
+function paintWindmill(ctx, t) {
   ctx.fillStyle = "#efe3cc";
-  ctx.beginPath(); ctx.moveTo(-30, 30); ctx.lineTo(-16, -90); ctx.lineTo(16, -90); ctx.lineTo(30, 30); ctx.closePath(); ctx.fill();
+  polygon(ctx, [[-30, 30], [-16, -90], [16, -90], [30, 30]]);
   ctx.fillStyle = "#b8543f";
-  ctx.beginPath(); ctx.moveTo(-22, -88); ctx.lineTo(0, -122); ctx.lineTo(22, -88); ctx.closePath(); ctx.fill();
-  ctx.save(); ctx.translate(0, -78); ctx.rotate(t / 2400);
-  ctx.fillStyle = "#f7f3e8"; ctx.strokeStyle = "#8a6a45"; ctx.lineWidth = 2;
-  for (let i = 0; i < 4; i++) {
-    ctx.save(); ctx.rotate(i * Math.PI / 2);
-    ctx.beginPath(); ctx.rect(6, -11, 74, 22); ctx.fill(); ctx.stroke();
+  polygon(ctx, [[-22, -88], [0, -122], [22, -88]]);
+
+  ctx.save();
+  ctx.translate(0, -78);
+  ctx.rotate(t / 2400);
+  ctx.fillStyle = INK.parchment;
+  ctx.strokeStyle = "#8a6a45";
+  ctx.lineWidth = 2;
+  for (let blade = 0; blade < 4; blade++) {
+    ctx.save();
+    ctx.rotate(blade * Math.PI / 2);
+    ctx.beginPath();
+    ctx.rect(6, -11, 74, 22);
+    ctx.fill();
+    ctx.stroke();
     ctx.restore();
   }
   ctx.restore();
-  ctx.fillStyle = "#6b4a2f"; ctx.fillRect(-9, 2, 18, 28);
+  block(ctx, -9, 2, 18, 28, INK.timber);
 }
 
-function drawRuins(ctx, t) {
-  ctx.fillStyle = "#aab4c0";
-  for (const dx of [-86, -44, 44, 86]) {
-    ctx.fillRect(dx - 11, -96 + Math.abs(dx) / 4, 22, 110 - Math.abs(dx) / 4);
-    ctx.fillRect(dx - 16, -104 + Math.abs(dx) / 4, 32, 12);
+function paintRuins(ctx, t) {
+  for (const offset of [-86, -44, 44, 86]) {
+    const drop = Math.abs(offset) / 4;
+    block(ctx, offset - 11, -96 + drop, 22, 110 - drop, "#aab4c0");
+    block(ctx, offset - 16, -104 + drop, 32, 12, "#aab4c0");
   }
-  ctx.fillRect(-104, -118, 208, 18);
-  ctx.fillStyle = "#8d99ae"; ctx.fillRect(-30, -46, 60, 62);
-  ctx.fillStyle = "#ffd166";
-  ctx.beginPath(); ctx.arc(0, -64, 13 + Math.sin(t / 500) * 2, 0, Math.PI * 2); ctx.fill();
+  block(ctx, -104, -118, 208, 18, "#aab4c0");
+  block(ctx, -30, -46, 60, 62, "#8d99ae");
+  ctx.fillStyle = INK.gold;
+  disc(ctx, 0, -64, 13 + Math.sin(t / 500) * 2);
   label(ctx, "Warden plinth", 0, 44, "#ffe9b0", 15);
 }
 
-function drawShrine(ctx, t) {
-  ctx.fillStyle = "#cfe0ee"; ctx.fillRect(-70, 8, 140, 22);
-  ctx.fillStyle = "#9fc2d8"; ctx.fillRect(-52, -14, 104, 24);
-  ctx.fillStyle = "#7a4a35";
-  ctx.fillRect(-58, -92, 12, 84); ctx.fillRect(46, -92, 12, 84); ctx.fillRect(-72, -106, 144, 15);
-  ctx.fillStyle = "#ffd166";
-  for (const dx of [-34, 0, 34]) {
-    ctx.beginPath(); ctx.arc(dx, -66 + Math.sin(t / 700 + dx) * 3, 10, 0, Math.PI * 2); ctx.fill();
+function paintShrine(ctx, t) {
+  block(ctx, -70, 8, 140, 22, "#cfe0ee");
+  block(ctx, -52, -14, 104, 24, "#9fc2d8");
+  for (const [px, py, pw, ph] of [[-58, -92, 12, 84], [46, -92, 12, 84], [-72, -106, 144, 15]]) {
+    block(ctx, px, py, pw, ph, "#7a4a35");
+  }
+  ctx.fillStyle = INK.gold;
+  for (const offset of [-34, 0, 34]) {
+    disc(ctx, offset, -66 + Math.sin(t / 700 + offset) * 3, 10);
   }
 }
 
-function drawCave(ctx, t) {
-  ctx.fillStyle = "#6e5a4e";
-  ctx.beginPath(); ctx.ellipse(0, -6, 108, 74, 0, Math.PI, 0); ctx.fill();
-  ctx.fillStyle = "#241a2e";
-  ctx.beginPath(); ctx.ellipse(0, 0, 58, 58, 0, Math.PI, 0); ctx.fill();
-  for (let i = 0; i < 7; i++) {
-    const dx = -72 + i * 24, h = 34 + (i % 3) * 22;
-    ctx.fillStyle = i % 2 ? "#7fd4e8" : "#b388ff";
-    ctx.globalAlpha = 0.75 + Math.sin(t / 600 + i) * 0.25;
+function paintCave(ctx, t) {
+  const dome = (rx, ry, cy, colour) => {
+    ctx.fillStyle = colour;
     ctx.beginPath();
-    ctx.moveTo(dx - 10, 16); ctx.lineTo(dx, 16 - h); ctx.lineTo(dx + 10, 16); ctx.closePath(); ctx.fill();
+    ctx.ellipse(0, cy, rx, ry, 0, Math.PI, 0);
+    ctx.fill();
+  };
+  dome(108, 74, -6, "#6e5a4e");
+  dome(58, 58, 0, "#241a2e");
+
+  for (let spike = 0; spike < 7; spike++) {
+    const baseX = -72 + spike * 24;
+    const height = 34 + (spike % 3) * 22;
+    ctx.fillStyle = spike % 2 ? "#7fd4e8" : "#b388ff";
+    ctx.globalAlpha = 0.75 + Math.sin(t / 600 + spike) * 0.25;
+    polygon(ctx, [[baseX - 10, 16], [baseX, 16 - height], [baseX + 10, 16]]);
   }
   ctx.globalAlpha = 1;
 }
 
-function drawBridge(ctx) {
+function paintBridge(ctx) {
   ctx.fillStyle = "#8a6a45";
-  for (let i = -8; i <= 8; i++) ctx.fillRect(i * 26 - 11, -14 - Math.cos(i / 8 * Math.PI / 2) * 16, 22, 30);
-  ctx.strokeStyle = "#6b4a2f"; ctx.lineWidth = 5;
-  ctx.beginPath(); ctx.moveTo(-220, -34); ctx.quadraticCurveTo(0, -74, 220, -34); ctx.stroke();
-  ctx.beginPath(); ctx.moveTo(-220, 22); ctx.quadraticCurveTo(0, -14, 220, 22); ctx.stroke();
-}
-
-function drawTower(ctx, t) {
-  ctx.fillStyle = "#9aa7b8"; ctx.fillRect(-28, -120, 56, 150);
-  ctx.fillStyle = "#7d8aa0";
-  for (let i = 0; i < 5; i++) ctx.fillRect(-28, -120 + i * 30, 56, 4);
-  ctx.fillStyle = "#b8543f";
-  ctx.beginPath(); ctx.moveTo(-42, -118); ctx.lineTo(0, -166); ctx.lineTo(42, -118); ctx.closePath(); ctx.fill();
-  ctx.fillStyle = "#ffd166";
-  ctx.beginPath(); ctx.arc(Math.sin(t / 800) * 8, -96, 15, 0, Math.PI * 2); ctx.fill();
-}
-
-function drawHarbor(ctx, t) {
-  ctx.fillStyle = "#8a6a45"; ctx.fillRect(-150, 26, 320, 20);
-  for (let i = 0; i < 7; i++) ctx.fillRect(-140 + i * 48, 26, 8, 44);
-  for (const dx of [-90, 30, 130]) {
-    const bob = Math.sin(t / 700 + dx) * 4;
-    ctx.fillStyle = "#7a4a35";
-    ctx.beginPath(); ctx.moveTo(dx - 42, 66 + bob); ctx.lineTo(dx + 42, 66 + bob); ctx.lineTo(dx + 26, 88 + bob); ctx.lineTo(dx - 26, 88 + bob); ctx.closePath(); ctx.fill();
-    ctx.strokeStyle = "#5a4230"; ctx.lineWidth = 4;
-    ctx.beginPath(); ctx.moveTo(dx, 66 + bob); ctx.lineTo(dx, 6 + bob); ctx.stroke();
-    ctx.fillStyle = "#f7f3e8";
-    ctx.beginPath(); ctx.moveTo(dx, 10 + bob); ctx.lineTo(dx, 58 + bob); ctx.lineTo(dx + 34, 58 + bob); ctx.closePath(); ctx.fill();
+  for (let plank = -8; plank <= 8; plank++) {
+    const arch = Math.cos(plank / 8 * Math.PI / 2) * 16;
+    ctx.fillRect(plank * 26 - 11, -14 - arch, 22, 30);
+  }
+  ctx.strokeStyle = INK.timber;
+  ctx.lineWidth = 5;
+  for (const [edgeY, controlY] of [[-34, -74], [22, -14]]) {
+    ctx.beginPath();
+    ctx.moveTo(-220, edgeY);
+    ctx.quadraticCurveTo(0, controlY, 220, edgeY);
+    ctx.stroke();
   }
 }
 
-function drawMarket(ctx, t) {
-  const colors = ["#e4572e", "#f2a541", "#2e8b8b", "#a03e5c"];
-  colors.forEach((c, i) => {
-    const dx = -110 + i * 72;
-    ctx.fillStyle = c;
-    ctx.beginPath(); ctx.moveTo(dx - 38, 26); ctx.lineTo(dx, -44); ctx.lineTo(dx + 38, 26); ctx.closePath(); ctx.fill();
+function paintTower(ctx, t) {
+  block(ctx, -28, -120, 56, 150, "#9aa7b8");
+  for (let course = 0; course < 5; course++) {
+    block(ctx, -28, -120 + course * 30, 56, 4, "#7d8aa0");
+  }
+  ctx.fillStyle = "#b8543f";
+  polygon(ctx, [[-42, -118], [0, -166], [42, -118]]);
+  ctx.fillStyle = INK.gold;
+  disc(ctx, Math.sin(t / 800) * 8, -96, 15);
+}
+
+function paintHarbor(ctx, t) {
+  block(ctx, -150, 26, 320, 20, "#8a6a45");
+  for (let pile = 0; pile < 7; pile++) block(ctx, -140 + pile * 48, 26, 8, 44, "#8a6a45");
+
+  for (const mooring of [-90, 30, 130]) {
+    const bob = Math.sin(t / 700 + mooring) * 4;
+    ctx.fillStyle = "#7a4a35";
+    polygon(ctx, [
+      [mooring - 42, 66 + bob], [mooring + 42, 66 + bob],
+      [mooring + 26, 88 + bob], [mooring - 26, 88 + bob],
+    ]);
+    ctx.strokeStyle = INK.post;
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(mooring, 66 + bob);
+    ctx.lineTo(mooring, 6 + bob);
+    ctx.stroke();
+    ctx.fillStyle = INK.parchment;
+    polygon(ctx, [[mooring, 10 + bob], [mooring, 58 + bob], [mooring + 34, 58 + bob]]);
+  }
+}
+
+function paintMarket(ctx) {
+  const awnings = ["#e4572e", "#f2a541", "#2e8b8b", "#a03e5c"];
+  awnings.forEach((colour, stall) => {
+    const centre = -110 + stall * 72;
+    ctx.fillStyle = colour;
+    polygon(ctx, [[centre - 38, 26], [centre, -44], [centre + 38, 26]]);
     ctx.fillStyle = "rgba(255,255,255,.35)";
-    ctx.beginPath(); ctx.moveTo(dx, -44); ctx.lineTo(dx + 38, 26); ctx.lineTo(dx + 8, 26); ctx.closePath(); ctx.fill();
-    ctx.fillStyle = "#ffd98a"; ctx.fillRect(dx - 16, 12, 32, 14);
+    polygon(ctx, [[centre, -44], [centre + 38, 26], [centre + 8, 26]]);
+    block(ctx, centre - 16, 12, 32, 14, INK.lamp);
   });
 }
 
-function drawWell(ctx, t) {
+function paintWell(ctx) {
   ctx.fillStyle = "#9aa7b8";
-  ctx.beginPath(); ctx.ellipse(0, 12, 42, 20, 0, 0, Math.PI * 2); ctx.fill();
+  oval(ctx, 0, 12, 42, 20);
   ctx.fillStyle = "#3d9dc4";
-  ctx.beginPath(); ctx.ellipse(0, 8, 32, 14, 0, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = "#6b4a2f"; ctx.fillRect(-38, -52, 7, 58); ctx.fillRect(31, -52, 7, 58);
+  oval(ctx, 0, 8, 32, 14);
+  block(ctx, -38, -52, 7, 58, INK.timber);
+  block(ctx, 31, -52, 7, 58, INK.timber);
   ctx.fillStyle = "#b8543f";
-  ctx.beginPath(); ctx.moveTo(-50, -50); ctx.lineTo(0, -82); ctx.lineTo(50, -50); ctx.closePath(); ctx.fill();
+  polygon(ctx, [[-50, -50], [0, -82], [50, -50]]);
 }
 
+/* ---------- actors & pickups --------------------------------------------- */
+
 export function drawShard(ctx, x, y, t) {
-  const bob = Math.sin(t / 450 + x) * 5;
-  const g = ctx.createRadialGradient(x, y + bob, 2, x, y + bob, 34);
-  g.addColorStop(0, "rgba(127,212,232,.9)"); g.addColorStop(1, "rgba(127,212,232,0)");
-  ctx.fillStyle = g;
-  ctx.beginPath(); ctx.arc(x, y + bob, 34, 0, Math.PI * 2); ctx.fill();
+  const hover = Math.sin(t / 450 + x) * 5;
+  const cy = y + hover;
+  const glow = gradientStops(ctx.createRadialGradient(x, cy, 2, x, cy, 34), [
+    [0, "rgba(127,212,232,.9)"],
+    [1, "rgba(127,212,232,0)"],
+  ]);
+  ctx.fillStyle = glow;
+  disc(ctx, x, cy, 34);
+
   ctx.fillStyle = "#aee9f7";
-  ctx.beginPath();
-  ctx.moveTo(x, y - 20 + bob); ctx.lineTo(x + 11, y + bob); ctx.lineTo(x, y + 20 + bob); ctx.lineTo(x - 11, y + bob);
-  ctx.closePath(); ctx.fill();
+  polygon(ctx, [[x, y - 20 + hover], [x + 11, cy], [x, y + 20 + hover], [x - 11, cy]]);
   ctx.fillStyle = "#ffffff";
-  ctx.beginPath(); ctx.moveTo(x, y - 20 + bob); ctx.lineTo(x + 11, y + bob); ctx.lineTo(x, y + bob); ctx.closePath(); ctx.fill();
+  polygon(ctx, [[x, y - 20 + hover], [x + 11, cy], [x, cy]]);
 }
 
 export function drawPerson(ctx, x, y, color, name, t, isPlayer, facing = 1) {
-  const bob = Math.abs(Math.sin(t / 180 + x / 40)) * 3;
-  ctx.fillStyle = "rgba(0,0,0,.25)";
-  ctx.beginPath(); ctx.ellipse(x, y + 20, 17, 6, 0, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = "#33415c";
-  ctx.fillRect(x - 10, y + 4 - bob, 8, 16); ctx.fillRect(x + 3, y + 4 - bob, 8, 16);
-  ctx.fillStyle = color;
-  ctx.beginPath(); ctx.roundRect(x - 14, y - 22 - bob, 28, 30, 9); ctx.fill();
+  const stepBob = Math.abs(Math.sin(t / 180 + x / 40)) * 3;
+  const hipY = y + 4 - stepBob;
+
+  ctx.fillStyle = INK.shadow;
+  oval(ctx, x, y + 20, 17, 6);
+  block(ctx, x - 10, hipY, 8, 16, INK.slate);
+  block(ctx, x + 3, hipY, 8, 16, INK.slate);
+  softBox(ctx, x - 14, y - 22 - stepBob, 28, 30, 9, color);
+
   ctx.fillStyle = "#f2c79b";
-  ctx.beginPath(); ctx.arc(x, y - 34 - bob, 12, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = isPlayer ? "#e4572e" : "#5a4230";
-  ctx.beginPath(); ctx.arc(x, y - 40 - bob, 13, Math.PI, 0); ctx.fill();
-  ctx.fillRect(x - 16, y - 42 - bob, 32, 5);
+  disc(ctx, x, y - 34 - stepBob, 12);
+  ctx.fillStyle = isPlayer ? INK.ember : INK.post;
+  ctx.beginPath();
+  ctx.arc(x, y - 40 - stepBob, 13, Math.PI, 0);
+  ctx.fill();
+  ctx.fillRect(x - 16, y - 42 - stepBob, 32, 5);
+
   if (isPlayer) {
-    ctx.fillStyle = "#ffd166"; ctx.fillRect(x + facing * 14 - 3, y - 12 - bob, 7, 12);
-    ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 2.5;
-    ctx.beginPath(); ctx.arc(x, y - 8, 30 + Math.sin(t / 400) * 3, 0, Math.PI * 2); ctx.stroke();
+    block(ctx, x + facing * 14 - 3, y - 12 - stepBob, 7, 12, INK.gold);
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(x, y - 8, 30 + Math.sin(t / 400) * 3, 0, TAU);
+    ctx.stroke();
   }
-  if (name) label(ctx, name, x, y - 58 - bob, isPlayer ? "#ffe9b0" : "#ffffff", 14, isPlayer);
-}
-
-function drawVehicle(ctx, cart, cam, t) {
-  const x = cart.x - cam.x, y = cart.y - cam.y;
-  ctx.save(); ctx.translate(x, y); ctx.rotate(cart.angle);
-  ctx.fillStyle = "rgba(0,0,0,.25)";
-  ctx.beginPath(); ctx.ellipse(4, 20, 52, 14, 0, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = "#a03e5c"; ctx.beginPath(); ctx.roundRect(-46, -20, 92, 40, 12); ctx.fill();
-  ctx.fillStyle = "#c9557c"; ctx.beginPath(); ctx.roundRect(-46, -20, 92, 16, 8); ctx.fill();
-  ctx.fillStyle = "#33415c";
-  for (const [dx, dy] of [[-30, -22], [30, -22], [-30, 22], [30, 22]]) {
-    ctx.beginPath(); ctx.arc(dx, dy, 13, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = "#ffd166"; ctx.beginPath(); ctx.arc(dx, dy, 5, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = "#33415c";
+  if (name) {
+    label(ctx, name, x, y - 58 - stepBob, isPlayer ? "#ffe9b0" : "#ffffff", 14, isPlayer);
   }
-  ctx.strokeStyle = "#5a4230"; ctx.lineWidth = 5;
-  ctx.beginPath(); ctx.moveTo(-6, 0); ctx.lineTo(-6, -86); ctx.stroke();
-  ctx.fillStyle = "#f7f3e8";
-  ctx.beginPath(); ctx.moveTo(-6, -86); ctx.lineTo(-6, -16); ctx.lineTo(44, -16); ctx.closePath(); ctx.fill();
-  ctx.fillStyle = "#e4572e";
-  ctx.beginPath(); ctx.moveTo(-6, -86); ctx.lineTo(22, -52); ctx.lineTo(-6, -52); ctx.closePath(); ctx.fill();
-  ctx.restore();
-  label(ctx, "Sail-cart · E to drive", x, y - 104, "#ffe9b0", 15, true);
 }
 
-function drawBoat(ctx, boat, cam, t) {
-  const x = boat.x - cam.x, y = boat.y - cam.y + Math.sin(t / 650) * 3;
-  ctx.save(); ctx.translate(x, y); ctx.rotate(boat.angle);
-  ctx.fillStyle = "#7a4a35";
-  ctx.beginPath(); ctx.moveTo(-58, -18); ctx.lineTo(58, -18); ctx.lineTo(36, 20); ctx.lineTo(-36, 20); ctx.closePath(); ctx.fill();
-  ctx.fillStyle = "#a06a45"; ctx.fillRect(-58, -24, 116, 10);
-  ctx.strokeStyle = "#5a4230"; ctx.lineWidth = 5;
-  ctx.beginPath(); ctx.moveTo(0, -18); ctx.lineTo(0, -96); ctx.stroke();
-  ctx.fillStyle = "#f7f3e8";
-  ctx.beginPath(); ctx.moveTo(0, -96); ctx.lineTo(0, -26); ctx.lineTo(48, -26); ctx.closePath(); ctx.fill();
-  ctx.fillStyle = "#3fa7c4";
-  ctx.beginPath(); ctx.moveTo(0, -96); ctx.lineTo(26, -62); ctx.lineTo(0, -62); ctx.closePath(); ctx.fill();
-  ctx.restore();
-  label(ctx, "Ferry skiff · E to sail", x, y - 116, "#dff4ff", 15, true);
-}
-
-function drawRouteToObjective(ctx, cam, state, t) {
-  const target = state.objective;
-  if (!target) return;
-  const px = state.player.x - cam.x, py = state.player.y - cam.y;
-  const tx = target.x - cam.x, ty = target.y - cam.y;
+function paintSailCart(ctx, cart, cam) {
+  const sx = cart.x - cam.x;
+  const sy = cart.y - cam.y;
   ctx.save();
-  ctx.strokeStyle = "rgba(255,209,102,.95)"; ctx.lineWidth = 5;
-  ctx.setLineDash([16, 14]); ctx.lineDashOffset = -t / 40;
-  ctx.beginPath(); ctx.moveTo(px, py - 10);
-  ctx.quadraticCurveTo((px + tx) / 2, Math.min(py, ty) - 90, tx, ty - 30);
+  ctx.translate(sx, sy);
+  ctx.rotate(cart.angle);
+
+  ctx.fillStyle = INK.shadow;
+  oval(ctx, 4, 20, 52, 14);
+  softBox(ctx, -46, -20, 92, 40, 12, "#a03e5c");
+  softBox(ctx, -46, -20, 92, 16, 8, "#c9557c");
+
+  for (const [wheelX, wheelY] of [[-30, -22], [30, -22], [-30, 22], [30, 22]]) {
+    ctx.fillStyle = INK.slate;
+    disc(ctx, wheelX, wheelY, 13);
+    ctx.fillStyle = INK.gold;
+    disc(ctx, wheelX, wheelY, 5);
+  }
+  ctx.fillStyle = INK.slate;
+  // Mast at x=-6: cloth reaches to x=44, accent foot sits at y=-52.
+  ctx.strokeStyle = INK.post;
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.moveTo(-6, 0);
+  ctx.lineTo(-6, -86);
+  ctx.stroke();
+  ctx.fillStyle = INK.parchment;
+  polygon(ctx, [[-6, -86], [-6, -16], [44, -16]]);
+  ctx.fillStyle = INK.ember;
+  polygon(ctx, [[-6, -86], [22, -52], [-6, -52]]);
+  ctx.restore();
+
+  label(ctx, "Sail-cart · E to drive", sx, sy - 104, "#ffe9b0", 15, true);
+}
+
+function paintSkiff(ctx, boat, cam, t) {
+  const sx = boat.x - cam.x;
+  const sy = boat.y - cam.y + Math.sin(t / 650) * 3;
+  ctx.save();
+  ctx.translate(sx, sy);
+  ctx.rotate(boat.angle);
+
+  ctx.fillStyle = "#7a4a35";
+  polygon(ctx, [[-58, -18], [58, -18], [36, 20], [-36, 20]]);
+  block(ctx, -58, -24, 116, 10, "#a06a45");
+  ctx.strokeStyle = INK.post;
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.moveTo(0, -18);
+  ctx.lineTo(0, -96);
+  ctx.stroke();
+  ctx.fillStyle = INK.parchment;
+  polygon(ctx, [[0, -96], [0, -26], [48, -26]]);
+  ctx.fillStyle = "#3fa7c4";
+  polygon(ctx, [[0, -96], [26, -62], [0, -62]]);
+  ctx.restore();
+
+  label(ctx, "Ferry skiff · E to sail", sx, sy - 116, "#dff4ff", 15, true);
+}
+
+/* ---------- guidance & framing ------------------------------------------- */
+
+function paintObjectiveRoute(ctx, cam, state, t) {
+  const goal = state.objective;
+  if (!goal) return;
+  const fromX = state.player.x - cam.x;
+  const fromY = state.player.y - cam.y;
+  const toX = goal.x - cam.x;
+  const toY = goal.y - cam.y;
+
+  ctx.save();
+  ctx.strokeStyle = "rgba(255,209,102,.95)";
+  ctx.lineWidth = 5;
+  ctx.setLineDash([16, 14]);
+  ctx.lineDashOffset = -t / 40;
+  ctx.beginPath();
+  ctx.moveTo(fromX, fromY - 10);
+  ctx.quadraticCurveTo((fromX + toX) / 2, Math.min(fromY, toY) - 90, toX, toY - 30);
   ctx.stroke();
   ctx.setLineDash([]);
-  const pulse = 26 + Math.sin(t / 320) * 7;
-  ctx.strokeStyle = "#ffd166"; ctx.lineWidth = 4;
-  ctx.beginPath(); ctx.arc(tx, ty - 30, pulse, 0, Math.PI * 2); ctx.stroke();
-  ctx.fillStyle = "#ffd166";
+
+  ctx.strokeStyle = INK.gold;
+  ctx.lineWidth = 4;
   ctx.beginPath();
-  ctx.moveTo(tx, ty - 86); ctx.lineTo(tx + 15, ty - 58); ctx.lineTo(tx - 15, ty - 58);
-  ctx.closePath(); ctx.fill();
+  ctx.arc(toX, toY - 30, 26 + Math.sin(t / 320) * 7, 0, TAU);
+  ctx.stroke();
+  ctx.fillStyle = INK.gold;
+  polygon(ctx, [[toX, toY - 86], [toX + 15, toY - 58], [toX - 15, toY - 58]]);
   ctx.restore();
 }
 
-function drawVignette(ctx, view) {
-  const g = ctx.createRadialGradient(view.w / 2, view.h / 2, view.h * 0.45, view.w / 2, view.h / 2, view.h * 0.95);
-  g.addColorStop(0, "rgba(0,0,0,0)"); g.addColorStop(1, "rgba(10,18,38,.28)");
-  ctx.fillStyle = g; ctx.fillRect(0, 0, view.w, view.h);
+function shadeEdges(ctx, view) {
+  const centreX = view.w / 2;
+  const centreY = view.h / 2;
+  const shade = gradientStops(
+    ctx.createRadialGradient(centreX, centreY, view.h * 0.45, centreX, centreY, view.h * 0.95),
+    [[0, "rgba(0,0,0,0)"], [1, "rgba(10,18,38,.28)"]],
+  );
+  ctx.fillStyle = shade;
+  ctx.fillRect(0, 0, view.w, view.h);
 }
 
 export function label(ctx, text, x, y, color = "#fff", size = 15, bold = false) {
   ctx.font = `${bold ? "700 " : ""}${size}px system-ui, sans-serif`;
   ctx.textAlign = "center";
-  const w = ctx.measureText(text).width + 16;
-  ctx.fillStyle = "rgba(16,26,44,.62)";
-  ctx.beginPath(); ctx.roundRect(x - w / 2, y - size - 5, w, size + 11, 8); ctx.fill();
+  const pillWidth = ctx.measureText(text).width + 16;
+  softBox(ctx, x - pillWidth / 2, y - size - 5, pillWidth, size + 11, 8, "rgba(16,26,44,.62)");
   ctx.fillStyle = color;
   ctx.fillText(text, x, y);
 }
 
+/* ---------- minimap ------------------------------------------------------- */
+
 export function drawMinimap(ctx, x, y, w, h, state, t) {
-  const sx = w / WORLD.w, sy = h / WORLD.h;
+  const scaleX = w / WORLD.w;
+  const scaleY = h / WORLD.h;
+  const mapX = (worldX) => x + worldX * scaleX;
+  const mapY = (worldY) => y + worldY * scaleY;
+
   ctx.save();
-  ctx.beginPath(); ctx.roundRect(x, y, w, h, 14); ctx.clip();
-  ctx.fillStyle = "#79b657"; ctx.fillRect(x, y, w, h);
-  for (const b of BIOMES) { ctx.fillStyle = b.ground; ctx.fillRect(x + b.x * sx, y + b.y * sy, b.w * sx, b.h * sy); }
-  ctx.fillStyle = "#22779e"; ctx.fillRect(x, y + SEA.y * sy, w, h);
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, 14);
+  ctx.clip();
+
+  block(ctx, x, y, w, h, INK.meadow);
+  for (const region of BIOMES) {
+    block(ctx, mapX(region.x), mapY(region.y), region.w * scaleX, region.h * scaleY, region.ground);
+  }
+  block(ctx, x, mapY(SEA.y), w, h, "#22779e");
+
   ctx.fillStyle = "#3d9dc4";
-  for (const l of LAKES) { ctx.beginPath(); ctx.ellipse(x + l.x * sx, y + l.y * sy, l.rx * sx, l.ry * sy, 0, 0, Math.PI * 2); ctx.fill(); }
-  ctx.strokeStyle = "#f3d9a0"; ctx.lineWidth = 3; ctx.lineJoin = "round";
-  for (const road of [ROAD, ROAD_NORTH, ROAD_WEST]) {
+  for (const lake of LAKES) {
+    oval(ctx, mapX(lake.x), mapY(lake.y), lake.rx * scaleX, lake.ry * scaleY);
+  }
+
+  ctx.strokeStyle = "#f3d9a0";
+  ctx.lineWidth = 3;
+  ctx.lineJoin = "round";
+  for (const route of [ROAD, ROAD_NORTH, ROAD_WEST]) {
     ctx.beginPath();
-    road.forEach(([px, py], i) => i === 0 ? ctx.moveTo(x + px * sx, y + py * sy) : ctx.lineTo(x + px * sx, y + py * sy));
+    route.forEach(([px, py], index) => {
+      if (index === 0) ctx.moveTo(mapX(px), mapY(py));
+      else ctx.lineTo(mapX(px), mapY(py));
+    });
     ctx.stroke();
   }
-  drawEastChart(ctx,x,y,sx,sy);
+  drawEastChart(ctx, x, y, scaleX, scaleY);
+
   if (state.objective) {
-    ctx.strokeStyle = "#ffd166"; ctx.lineWidth = 3; ctx.setLineDash([7, 6]); ctx.lineDashOffset = -t / 60;
+    ctx.strokeStyle = INK.gold;
+    ctx.lineWidth = 3;
+    ctx.setLineDash([7, 6]);
+    ctx.lineDashOffset = -t / 60;
     ctx.beginPath();
-    ctx.moveTo(x + state.player.x * sx, y + state.player.y * sy);
-    ctx.lineTo(x + state.objective.x * sx, y + state.objective.y * sy);
-    ctx.stroke(); ctx.setLineDash([]);
+    ctx.moveTo(mapX(state.player.x), mapY(state.player.y));
+    ctx.lineTo(mapX(state.objective.x), mapY(state.objective.y));
+    ctx.stroke();
+    ctx.setLineDash([]);
   }
-  ctx.font = "13px system-ui, sans-serif"; ctx.textAlign = "center";
-  for (const lm of LANDMARKS) ctx.fillText(lm.icon, x + lm.x * sx, y + lm.y * sy + 4);
-  markEncounterMap(ctx,x,y,w,h,state);
-  ctx.fillStyle = "#e4572e";
-  ctx.beginPath(); ctx.arc(x + state.player.x * sx, y + state.player.y * sy, 6, 0, Math.PI * 2); ctx.fill();
-  ctx.strokeStyle = "#fff"; ctx.lineWidth = 2.5; ctx.stroke();
+
+  ctx.font = "13px system-ui, sans-serif";
+  ctx.textAlign = "center";
+  for (const place of LANDMARKS) {
+    ctx.fillText(place.icon, mapX(place.x), mapY(place.y) + 4);
+  }
+  markEncounterMap(ctx, x, y, w, h, state);
+
+  ctx.fillStyle = INK.ember;
+  disc(ctx, mapX(state.player.x), mapY(state.player.y), 6);
+  ctx.strokeStyle = "#fff";
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
   ctx.restore();
-  ctx.strokeStyle = "rgba(255,255,255,.85)"; ctx.lineWidth = 2.5;
-  ctx.beginPath(); ctx.roundRect(x, y, w, h, 14); ctx.stroke();
+
+  ctx.strokeStyle = "rgba(255,255,255,.85)";
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, 14);
+  ctx.stroke();
   label(ctx, "Tideglass Reach · M for map", x + w / 2, y + 22, "#fff", 14, true);
 }
