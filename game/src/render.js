@@ -8,6 +8,8 @@ import { drawTradeStations } from "./trade-render.js";
 import { EAST_ROADS } from "./eastreach.js";
 import { drawEastGround, drawEastBridge, drawEastChart, drawEastSite } from "./east-art.js";
 
+import { drawChimeWorld } from "./marsh-chimes.js";
+
 export function drawWorld(ctx, cam, view, state, t) {
   drawGround(ctx, cam, view);
   paintGround(ctx, cam, view, t);
@@ -23,6 +25,7 @@ export function drawWorld(ctx, cam, view, state, t) {
   paintSettlement(ctx, cam, view, t);
   if(cam.x+view.w>4000) drawEastBridge(ctx,cam);
   for (const lm of LANDMARKS) drawLandmark(ctx, lm, cam, t, state);
+  drawChimeWorld(ctx,cam,view,state,t);
   paintAir(ctx, cam, view, state, t);
   drawTradeStations(ctx, cam, view, state, t);
   for (const s of state.shards) if (!s.taken) drawShard(ctx, s.x - cam.x, s.y - cam.y, t);

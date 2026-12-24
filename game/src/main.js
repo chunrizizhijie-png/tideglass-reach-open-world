@@ -11,6 +11,8 @@ import { chartLabels } from "./east-art.js";
 import { newTravel, stepVehicle, discoverPost, stepFlight } from "./travel-motion.js";
 import { drawTravelWorld, drawTravelLedger, travelInput, travelShot } from "./travel.js";
 
+import { newChimes, handleChime, encodeChimes, decodeChimes, applyChimes, drawChimeMap, drawChimeLog } from "./marsh-chimes.js";
+
 const canvas = document.getElementById("game");
 const ctx = canvas.getContext("2d");
 const params = new URLSearchParams(location.search);
@@ -33,6 +35,7 @@ export function makeState() {
     collected: 0,
     discovered: new Set(["harbor"]),
     eastRelay: {tide:false,lens:false,lit:false},
+    marshChimes: newChimes(),
     lit: false,
     won: false,
     dayPhase: 0.22,
@@ -50,6 +53,7 @@ import {registerCheckpointPart} from "./travel-checkpoint.js";
 registerCheckpointPart("combat",encodeCombat,decodeCombat,applyCombat);
 registerCheckpointPart("provisions",serializeTradeCargo,decodeTradeCargo,(s,patch)=>{s.provisions=patch;Object.assign(tradeSession,newTradeSession());});
 registerCheckpointPart("east-relay",encodeEastRelay,decodeEastRelay,applyEastRelay);
+registerCheckpointPart("marsh-chimes",encodeChimes,decodeChimes,applyChimes,true);
 const state = makeState();
 const tradeSession = newTradeSession();
 const keys = new Set();
@@ -84,7 +88,7 @@ addEventListener("keydown", (e) => {
   keys.add(e.key.toLowerCase());
   if (e.key.toLowerCase() === "m" && !e.repeat) { state.showMap = !state.showMap; state.showQuests=false; keys.clear(); mouse.down=false; }
   if (e.key.toLowerCase() === "q" && !e.repeat) { state.showQuests = !state.showQuests; state.showMap=false; keys.clear(); mouse.down=false; }
-  if (e.key.toLowerCase() === "e") interact();
+  if (e.key.toLowerCase() === "e" && !e.repeat) interact();
   if (!e.repeat && e.key.toLowerCase() === "z") act(state, "dodge");
   if (!e.repeat && e.key.toLowerCase() === "x") act(state, "pulse");
   if (e.key === " ") { attack(); e.preventDefault(); }
@@ -138,6 +142,8 @@ function interact() {
     const action=workRelay(station.id,state.eastRelay);
     state.player.coins+=action.coins;say(action.text,7);return;
   }
+  const chime = handleChime(state);
+  if(chime){p.coins+=chime.coins;say(chime.text,8);return;}
   const npc = state.npcs.find((n) => dist(p, n) < 95);
   if (npc) {
     state.dialogue = { name: npc.name, lines: npc.lines, until: performance.now() + 7000 };
@@ -311,8 +317,9 @@ function drawQuestLog() {
     const done = i < state.questIndex, now = i === state.questIndex;
     ctx.fillStyle = done ? "#7ee08a" : now ? "#ffffff" : "#8fa3bf";
     ctx.font = `${now ? "800" : "600"} 19px system-ui, sans-serif`;
-    ctx.fillText(`${done ? "✓" : now ? "➤" : "○"} ${q.title} — ${q.text}`, canvas.width / 2 - 320, y);
+    ctx.fillText(`${done ? "✓" : now ? "➤" : "○"} ${q.title} — ${q.text}`, canvas.width / 2 - 320, y, 640);
   });
+  drawChimeLog(ctx,{w:canvas.width,h:canvas.height},state);
 }
 
 function drawFullMap(t) {
@@ -320,8 +327,9 @@ function drawFullMap(t) {
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   const w = canvas.width - 160, h = canvas.height - 150;
   drawMinimap(ctx, 80, 64, w, h, state, t);
-  chartLabels(ctx,LANDMARKS,80,64,w,h,WORLD,label);
-  label(ctx, "You are the orange dot · golden dashes = quest route · M to close", canvas.width / 2, canvas.height - 34, "#ffe9b0", 18, true);
+  const labelBoxes=chartLabels(ctx,LANDMARKS,80,64,w,h,WORLD,label);
+  drawChimeMap(ctx,80,64,w,h,WORLD,state,labelBoxes);
+  label(ctx, "Orange courier | gold = story route | cyan = chimes | M to close", canvas.width / 2, canvas.height - 34, "#ffe9b0", 18, true);
 }
 
 // Deterministic poses for the submission screenshots (shots.json).

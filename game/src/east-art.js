@@ -148,4 +148,5 @@ export function chartLabels(c, sites, x, y, w, h, world, writeLabel) {
   }
   for(const a of placed)writeLabel(c,a.text,a.cx,a.by,"#ffffff",fs,true);
   c.restore();
+  return boxes;
 }
