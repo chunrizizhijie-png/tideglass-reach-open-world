@@ -44,6 +44,13 @@ try{
   const slot="tideglass-reach:waybill:v1", read=()=>run("JSON.parse(localStorage.getItem("+JSON.stringify(slot)+"))");
   await rpc("Page.navigate",{url:base});await label("Windpost");await key("t");await label("Windpost passage");
   await key("2");await label("Visit that mast");await key("k");await label("Journey saved");const start=await read();assert.deepEqual(start.masts,["quay"]);
+  // Cross-system menu exclusion: opening the other ledger must not stack it.
+  await key("t");await clearLabels();await key("b");await label("The Shore Ledger");
+  await clearLabels();await key("t");await label("The Shore Ledger");
+  assert.equal(await run('recentLabels.some(x=>x.includes("Windpost passage"))'),false);
+  await key("Escape");await clearLabels();await key("t");await label("Windpost passage");
+  await clearLabels();await key("b");await label("Windpost passage");
+  assert.equal(await run('recentLabels.some(x=>x.includes("The Shore Ledger"))'),false);
   // Position fixtures shorten travel time without adding a debug API to the game.
   async function fixture(value){await run("localStorage.setItem("+JSON.stringify(slot)+","+JSON.stringify(JSON.stringify(value))+")");await key("l");await key("t");}
   const second=structuredClone(start);Object.assign(second.p,{x:POSTS[1].x,y:POSTS[1].y});

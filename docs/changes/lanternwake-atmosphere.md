@@ -19,10 +19,10 @@ The authoritative files remain the ES modules in `game/src/`. Chrome rejects tho
 ```sh
 node tools/build-file-entry.mjs
 node tools/build-file-entry.mjs --check
-node --check game/file-entry.js
+node --check game/file-entry.min.js
 node tests/world.test.mjs
 ```
 
-Commit the regenerated `game/file-entry.js`, never hand-merge it. The generator supports local static named imports, namespace imports, simple defaults, aliased names, and side-effect-only imports. Unsupported syntax fails explicitly. When merging a second renderer, keep the terrain/water passes before roads, settlement pass before major landmarks, air/lighting **before** gameplay actors, route and HUD. If the other branch adds handmade houses using the pre-existing `drawHouse` it still exists. Index/renderer hooks and the generated output are the only likely overlap.
+Commit the regenerated `game/file-entry.min.js`, never hand-merge it. The generator supports local static named imports, namespace imports, simple defaults, aliased names, and side-effect-only imports. Unsupported syntax fails explicitly. When merging a second renderer, keep the terrain/water passes before roads, settlement pass before major landmarks, air/lighting **before** gameplay actors, route and HUD. If the other branch adds handmade houses using the pre-existing `drawHouse` it still exists. Index/renderer hooks and the generated output are the only likely overlap.
 
 QA on the branch: real Google Chrome 159 directly opened the on-disk entry, all four official deep links and normal play; checked nonblank colored terrain, responding M map, and no page errors, failed resources or HTTP(S) requests. Optional repeat: `python tools/test-atmosphere-chrome.py <outside-repo-scratch-dir>` with desktop Google Chrome and Python Playwright installed. This developer-only harness writes four **unmodified browser captures to scratch**, not to the contest screenshots. No audio, game network requests, screenshots, licensing material, badges, owner metadata, or kit files added or changed by this branch.

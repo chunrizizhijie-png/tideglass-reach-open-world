@@ -36,9 +36,26 @@ function compile(full){
   visiting.delete(id);return id;
 }
 compile(path.join(root,"src","main.js"));
-const bundle="// GENERATED from game/src/main.js by tools/build-file-entry.mjs; do not hand edit.\n(()=>{\n\"use strict\";\nconst modules=Object.create(null);\n"+[...modules.values()].join("\n")+"\n})();\n";
-const out=path.join(root,"file-entry.js");
+const readableBundle="// GENERATED from game/src/main.js by tools/build-file-entry.mjs; do not hand edit.\n(()=>{\n\"use strict\";\nconst modules=Object.create(null);\n"+[...modules.values()].join("\n")+"\n})();\n";
+/* Conservative offline minification of the generated copy only. Preserve every
+ * nonblank line break (ASI), quotes/regex/template contents, and authoritative
+ * module sources. For future multiline literals or block comments, fail safe
+ * and teach this compactor rather than altering authored semantics. */
+function compactGenerated(text) {
+  const lines=text.split("\n");
+  let out=[];
+  for(const line of lines) {
+    if(line.trimStart().startsWith("//") || !line.trim()) continue;
+    if([...line].filter(ch=>ch.charCodeAt(0)===96).length%2 || /\\$/.test(line) || line.includes("/*")) {
+      throw new Error("Generated compact entry requires single-line literals/comments. Extend compactGenerated safely.");
+    }
+    out.push(line.trim());
+  }
+  return "// GENERATED compact classic entry; authoritative game/src modules are retained.\n"+out.join("\n")+"\n";
+}
+const bundle=compactGenerated(readableBundle);
+const out=path.join(root,"file-entry.min.js");
 if(process.argv.includes("--check")){
-  if(!fs.existsSync(out)||fs.readFileSync(out,"utf8").replace(/\r\n/g,"\n")!==bundle){console.error("Stale game/file-entry.js; run node tools/build-file-entry.mjs");process.exitCode=1;}
+  if(!fs.existsSync(out)||fs.readFileSync(out,"utf8").replace(/\r\n/g,"\n")!==bundle){console.error("Stale game/file-entry.min.js; run node tools/build-file-entry.mjs");process.exitCode=1;}
   else console.log("file-entry: up to date ("+modules.size+" modules)");
-}else{fs.writeFileSync(out,bundle);console.log("Wrote game/file-entry.js from "+modules.size+" local modules");}
+}else{fs.writeFileSync(out,bundle);console.log("Wrote game/file-entry.min.js from "+modules.size+" local modules");}
