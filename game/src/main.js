@@ -29,6 +29,7 @@ export function makeState() {
     enemies,
     combat: newCombat(),
     provisions: newManifest(),
+    encounters: newEncounters(Date.now()>>>0),
     questIndex: 0,
     collected: 0,
     discovered: new Set(["harbor"]),
@@ -47,9 +48,12 @@ export function makeState() {
 }
 
 import {registerCheckpointPart} from "./travel-checkpoint.js";
+import { newEncounters, tickEncounters, encounterKey, encodeEncounters, decodeEncounters, applyEncounters } from "./encounters.js";
+import { drawEncounterHud } from "./encounter-art.js";
 registerCheckpointPart("combat",encodeCombat,decodeCombat,applyCombat);
 registerCheckpointPart("provisions",serializeTradeCargo,decodeTradeCargo,(s,patch)=>{s.provisions=patch;Object.assign(tradeSession,newTradeSession());});
 registerCheckpointPart("east-relay",encodeEastRelay,decodeEastRelay,applyEastRelay);
+registerCheckpointPart("encounters",encodeEncounters,decodeEncounters,applyEncounters,true);
 const state = makeState();
 const tradeSession = newTradeSession();
 const keys = new Set();
@@ -80,6 +84,7 @@ addEventListener("keydown", (e) => {
       clearInput();return;
     }
     if(!e.repeat && tradeKey(state,tradeSession,k)){clearInput();return;}
+    if(!e.repeat && encounterKey(state,k)){e.preventDefault();return;}
   }
   keys.add(e.key.toLowerCase());
   if (e.key.toLowerCase() === "m" && !e.repeat) { state.showMap = !state.showMap; state.showQuests=false; keys.clear(); mouse.down=false; }
@@ -184,6 +189,7 @@ function step(dt, t) {
     n.y = n.home[1] + Math.cos(t / 3100 + n.phase) * 30;
   }
   tickCombat(state, dt, dx, dy, WORLD);
+  tickEncounters(state,dt);
   for (const s of state.shards) {
     if (!s.taken && dist(p, s) < 52) {
       s.taken = true; state.collected++;
@@ -266,7 +272,7 @@ function drawHud(t) {
   ctx.fillStyle = "rgba(13,24,43,.72)";
   ctx.beginPath(); ctx.roundRect(18, canvas.height - 58, Math.min(canvas.width-36,1040), 42, 12); ctx.fill();
   ctx.fillStyle = "#dbe9ff"; ctx.font = "600 16px system-ui, sans-serif"; ctx.textAlign = "left";
-  ctx.fillText("WASD move | Shift sprint | E interact | Space fight | Z dodge | X pulse | B cargo | T windposts | M map | Q quests", 36, canvas.height - 31, Math.min(canvas.width-72,1004));
+  ctx.fillText("WASD move | Shift sprint | E interact | Space fight | Z dodge | X pulse | B cargo | G encounters | T windposts | M map | Q quests", 36, canvas.height - 31, Math.min(canvas.width-72,1004));
 
   if (state.message && performance.now() < state.messageUntil + 6000) {
     ctx.fillStyle = "rgba(20,16,8,.82)";
@@ -328,7 +334,10 @@ function drawFullMap(t) {
 function applyShot(name) {
   travelShot(state, name);
   const p = state.player;
-  if (name === "warden") {
+  if(name==="encounter"){
+    p.x=470;p.y=2120;state.encounters={...newEncounters(),serial:1,cooldown:0,active:{site:"harbor-flotsam",id:1,left:30000,progress:0,mask:1,started:false}};
+    say("The washing tide: three courier crates washed onto Saltshore strand.",60);
+  } else if (name === "warden") {
     p.x = 660; p.y = 735; state.questIndex = 3;
     state.collected = 5; p.coins = 45;
     state.discovered = new Set(["harbor", "village", "tower", "ruins"]);
@@ -376,6 +385,7 @@ function frame(now) {
   drawTravelWorld(ctx, cam, { w: canvas.width, h: canvas.height }, state, now);
   drawHud(now);
   if (!shot && !state.travel.open && !state.travel.flight) drawTradeHud(ctx, { w: canvas.width, h: canvas.height }, state, tradeSession);
+  if ((!shot || shot==="encounter") && !tradeSession.ledger && !state.travel.open && !state.travel.flight && !state.showMap && !state.showQuests) drawEncounterHud(ctx,{w:canvas.width,h:canvas.height},state);
   drawTravelLedger(ctx, canvas.width, canvas.height, state);
   requestAnimationFrame(frame);
 }
