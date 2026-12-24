@@ -129,7 +129,7 @@ export function inWater(x, y) {
 }
 
 export function biomeAt(x, y) {
-  let best = BIOMES[1];
+  let best = BIOMES[2];
   for (const b of BIOMES) {
     if (x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h) best = b;
   }

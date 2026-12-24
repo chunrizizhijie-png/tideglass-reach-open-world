@@ -18,7 +18,7 @@ export function drawWorld(ctx, cam, view, state, t) {
   drawRoad(ctx, cam, ROAD, 34);
   drawRoad(ctx, cam, ROAD_NORTH, 26);
   drawRoad(ctx, cam, ROAD_WEST, 26);
-  for (const [road, width] of [[ROAD, 34], [ROAD_NORTH, 26], [ROAD_WEST, 26]]) paintRoadMarks(ctx, cam, view, road, width);
+  for (const [road, width] of [[ROAD, 34], [ROAD_NORTH, 26], [ROAD_WEST, 26], ...EAST_ROADS.map(r=>[r,19])]) paintRoadMarks(ctx, cam, view, road, width);
   drawScatter(ctx, cam, view, t);
   paintSettlement(ctx, cam, view, t);
   if(cam.x+view.w>4000) drawEastBridge(ctx,cam);
@@ -30,10 +30,10 @@ export function drawWorld(ctx, cam, view, state, t) {
   for (const n of state.npcs) drawPerson(ctx, n.x - cam.x, n.y - cam.y, n.color, n.name, t, false);
   drawVehicle(ctx, state.cart, cam, t);
   drawBoat(ctx, state.boat, cam, t);
-  if (!state.player.inVehicle && !state.player.inBoat) {
+  if (!state.player.inVehicle && !state.player.inBoat && !state.travel?.flight) {
     drawPerson(ctx, state.player.x - cam.x, state.player.y - cam.y, "#e4572e", "You · Courier", t, true, state.player.facing);
   }
-  paintCombat(ctx, cam, state, t);
+  if(!state.travel?.flight) paintCombat(ctx, cam, state, t);
   drawRouteToObjective(ctx, cam, state, t);
   drawVignette(ctx, view);
 }

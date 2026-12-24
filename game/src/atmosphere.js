@@ -1,3 +1,4 @@
+import { EAST_ROADS } from "./eastreach.js";
 // Painter's layers for Tideglass Reach. All geometry is original; state is read-only.
 import { HOUSES, LAKES, SEA, ROAD, ROAD_NORTH, ROAD_WEST, biomeAt, inWater } from "./world.js";
 
@@ -104,7 +105,7 @@ export function paintSettlement(c,cam,v,t){
 }
 
 const LANTERNS=[];
-for(const road of [ROAD,ROAD_NORTH,ROAD_WEST])for(let i=1;i<road.length;i++){
+for(const road of [ROAD,ROAD_NORTH,ROAD_WEST,...EAST_ROADS])for(let i=1;i<road.length;i++){
   const [x,y]=road[i-1],[x2,y2]=road[i],steps=Math.floor(Math.hypot(x2-x,y2-y)/190);
   for(let k=1;k<=steps;k++){let s=k/(steps+1);LANTERNS.push([x+(x2-x)*s,y+(y2-y)*s-30]);}
 }

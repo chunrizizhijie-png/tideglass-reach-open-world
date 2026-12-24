@@ -66,7 +66,7 @@ function drawLedger(c,view,state){
   box(c,0,0,624,390,16,"#162e39","#77aca4");box(c,10,10,604,370,11,"#f5e6c7","#c4ad82");
   txt(c,"S A L T S H O R E    /    P O S T A L    G U I L D",28,38,11,"#40645f",800);
   txt(c,"The Shore Ledger",27,72,31,INK,850);txt(c,"B / Esc  ·  close",594,39,12,"#385856",700,"right");
-  txt(c,"Optional courier work    |    Story objectives are unchanged",29,93,13,"#40645f");
+  txt(c,"Western vale courier work    |    Story objectives are unchanged",29,93,13,"#40645f");
   box(c,28,110,568,38,6,"#dcd1b1");txt(c,"CARGO",40,134,12,"#48655c",850);
   txt(c,bag.fish+" silverfin    /    "+bag.ore+" ore    /    "+bag.meals+" rations",113,135,16,INK,760);
   const points=TRADE_STOPS.map(p=>[29+p.x/3600*201,164+p.y/2600*148]);
@@ -76,7 +76,7 @@ function drawLedger(c,view,state){
   TRADE_STOPS.forEach((stop,i)=>{const [x,y]=points[i];c.fillStyle=stop.id===goal.id?"#bb5f37":"#335d60";c.beginPath();c.arc(x,y,10,0,7);c.fill();txt(c,stop.sigil,x,y+4,11,"#fff4d8",800,"center");});
   // Projection matches locations used in this little hand-drawn inset.
   const xp=29+(Math.max(0,Math.min(3600,state.player.x))/3600)*201,yp=164+(Math.max(0,Math.min(2600,state.player.y))/2600)*148;
-  c.fillStyle="#fff8da";c.strokeStyle="#283e45";c.lineWidth=2;c.beginPath();c.arc(xp,yp,4,0,7);c.fill();c.stroke();
+  c.fillStyle="#fff8da";c.strokeStyle="#283e45";c.lineWidth=2;c.beginPath();c.arc(xp,yp,4,0,7);c.fill();c.stroke(); if(state.player.x>3600) txt(c,"Eastreach > outside map",32,307,10,"#355d60",700);
   txt(c,"○ You     ● Next work station",30,334,12,"#47655d");
   txt(c,"CONSIGNMENT  "+Math.min(3,bag.delivered+1)+" / 3",252,178,12,"#60766c",850);
   txt(c,order?order.name:"All orders delivered",251,207,23,INK,800,"left",334);

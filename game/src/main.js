@@ -3,11 +3,13 @@
 import { WORLD, LANDMARKS, NPCS, QUESTS, SHARDS, SEA, inWater, biomeAt, seededRandom } from "./world.js";
 import { drawWorld, drawMinimap, label } from "./render.js";
 
-import { roster, newCombat, act, tickCombat, warning } from "./combat.js";
-import { newManifest, newTradeSession, tradeKey, advanceTrade } from "./activities.js";
+import { roster, newCombat, act, tickCombat, warning, encodeCombat, decodeCombat, applyCombat } from "./combat.js";
+import { newManifest, newTradeSession, tradeKey, advanceTrade, serializeTradeCargo, decodeTradeCargo } from "./activities.js";
 import { drawTradeHud } from "./trade-render.js";
-import { EAST_SITES, workRelay } from "./eastreach.js";
+import { EAST_SITES, workRelay, encodeEastRelay, decodeEastRelay, applyEastRelay } from "./eastreach.js";
 import { chartLabels } from "./east-art.js";
+import { newTravel, stepVehicle, discoverPost, stepFlight } from "./travel-motion.js";
+import { drawTravelWorld, drawTravelLedger, travelInput, travelShot } from "./travel.js";
 
 const canvas = document.getElementById("game");
 const ctx = canvas.getContext("2d");
@@ -19,6 +21,7 @@ export function makeState() {
   const enemies = roster(rnd, inWater);
   return {
     player: { x: 430, y: 2020, vx: 0, vy: 0, hp: 100, maxHp: 100, stamina: 100, coins: 0, facing: 1, inVehicle: false, inBoat: false },
+    travel: newTravel(),
     cart: { x: 2820, y: 1740, angle: -0.4, speed: 0 },
     boat: { x: 620, y: 2340, angle: 0.15, speed: 0 },
     npcs: NPCS.map((n) => ({ ...n, phase: Math.random() * 9 })),
@@ -43,6 +46,10 @@ export function makeState() {
   };
 }
 
+import {registerCheckpointPart} from "./travel-checkpoint.js";
+registerCheckpointPart("combat",encodeCombat,decodeCombat,applyCombat);
+registerCheckpointPart("provisions",serializeTradeCargo,decodeTradeCargo,(s,patch)=>{s.provisions=patch;Object.assign(tradeSession,newTradeSession());});
+registerCheckpointPart("east-relay",encodeEastRelay,decodeEastRelay,applyEastRelay);
 const state = makeState();
 const tradeSession = newTradeSession();
 const keys = new Set();
@@ -57,11 +64,26 @@ addEventListener("resize", resize);
 resize();
 
 addEventListener("keydown", (e) => {
-  if (!shot && !e.repeat && tradeKey(state, tradeSession, e.key.toLowerCase())) { e.preventDefault(); return; }
-  if (!shot && tradeSession.ledger) return;
+  if (!shot) {
+    const k=e.key.toLowerCase(), clearInput=()=>{keys.clear();mouse.down=false;e.preventDefault();};
+    if (tradeSession.ledger) { if(!e.repeat)tradeKey(state,tradeSession,k); clearInput();return; }
+    if (state.travel.open || state.travel.flight || k==="t") {
+      tradeSession.round=null;
+      if(travelInput(state,e,refreshObjective)){clearInput();return;}
+    }
+    if (state.showMap || state.showQuests) {
+      if(!e.repeat){
+        if(k==="m"){state.showMap=!state.showMap;state.showQuests=false;}
+        else if(k==="q"){state.showQuests=!state.showQuests;state.showMap=false;}
+        else if(k==="escape"){state.showMap=false;state.showQuests=false;}
+      }
+      clearInput();return;
+    }
+    if(!e.repeat && tradeKey(state,tradeSession,k)){clearInput();return;}
+  }
   keys.add(e.key.toLowerCase());
-  if (e.key.toLowerCase() === "m") state.showMap = !state.showMap;
-  if (e.key.toLowerCase() === "q") state.showQuests = !state.showQuests;
+  if (e.key.toLowerCase() === "m" && !e.repeat) { state.showMap = !state.showMap; state.showQuests=false; keys.clear(); mouse.down=false; }
+  if (e.key.toLowerCase() === "q" && !e.repeat) { state.showQuests = !state.showQuests; state.showMap=false; keys.clear(); mouse.down=false; }
   if (e.key.toLowerCase() === "e") interact();
   if (!e.repeat && e.key.toLowerCase() === "z") act(state, "dodge");
   if (!e.repeat && e.key.toLowerCase() === "x") act(state, "pulse");
@@ -69,7 +91,7 @@ addEventListener("keydown", (e) => {
 });
 addEventListener("keyup", (e) => keys.delete(e.key.toLowerCase()));
 canvas.addEventListener("mousemove", (e) => { mouse.x = e.offsetX; mouse.y = e.offsetY; });
-canvas.addEventListener("mousedown", (e) => { if (tradeSession.ledger) return; mouse.down = true; mouse.x = e.offsetX; mouse.y = e.offsetY; attack(); });
+canvas.addEventListener("mousedown", (e) => { if (tradeSession.ledger || state.travel.open || state.travel.flight || state.showMap || state.showQuests) return; mouse.down = true; mouse.x = e.offsetX; mouse.y = e.offsetY; attack(); });
 addEventListener("mouseup", () => { mouse.down = false; });
 
 function say(text, seconds = 6) {
@@ -100,7 +122,7 @@ function completeQuest() {
   say(`Quest complete: ${q.title}  (+${q.reward} coins)`, 7);
   state.questIndex++;
   const next = currentQuest();
-  if (next) setTimeout(() => say(`${next.giver}: “${next.text}”`, 7), 2600);
+  if (next) setTimeout(() => { if(currentQuest()===next) say(next.giver + ": " + next.text, 7); }, 2600);
   else { state.won = true; state.lit = true; }
   refreshObjective();
 }
@@ -129,6 +151,8 @@ function interact() {
 function attack() { act(state, "swing"); }
 
 function step(dt, t) {
+  if (state.travel.open) return;
+  if (stepFlight(state, dt)) { if (!state.travel.flight) say("The sailwing lands. Welcome back, courier.", 3); return; }
   const p = state.player;
   state.dayPhase = (state.dayPhase + dt / 240000) % 1;
   let dx = (keys.has("d") || keys.has("arrowright") ? 1 : 0) - (keys.has("a") || keys.has("arrowleft") ? 1 : 0);
@@ -142,22 +166,9 @@ function step(dt, t) {
   dx /= len; dy /= len;
   if (dx) p.facing = Math.sign(dx);
 
-  if (p.inVehicle) {
-    const cart = state.cart;
-    cart.speed += ((keys.has("w") || keys.has("arrowup") ? 1 : 0) - (keys.has("s") || keys.has("arrowdown") ? 0.6 : 0)) * dt * 0.55;
-    cart.speed *= Math.pow(0.35, dt / 1000);
-    cart.angle += ((keys.has("d") ? 1 : 0) - (keys.has("a") ? 1 : 0)) * dt / 620 * Math.sign(cart.speed || 1);
-    cart.x = clamp(cart.x + Math.cos(cart.angle) * cart.speed * dt / 16, 60, WORLD.w - 60);
-    cart.y = clamp(cart.y + Math.sin(cart.angle) * cart.speed * dt / 16, 60, SEA.y - 40);
-    p.x = cart.x; p.y = cart.y;
-  } else if (p.inBoat) {
-    const boat = state.boat;
-    boat.speed += ((keys.has("w") ? 1 : 0) - (keys.has("s") ? 0.6 : 0)) * dt * 0.4;
-    boat.speed *= Math.pow(0.4, dt / 1000);
-    boat.angle += ((keys.has("d") ? 1 : 0) - (keys.has("a") ? 1 : 0)) * dt / 760;
-    boat.x = clamp(boat.x + Math.cos(boat.angle) * boat.speed * dt / 16, 80, WORLD.w - 80);
-    boat.y = clamp(boat.y + Math.sin(boat.angle) * boat.speed * dt / 16, SEA.y + 30, WORLD.h - 70);
-    p.x = boat.x; p.y = boat.y;
+  if (p.inVehicle || p.inBoat) {
+    const v = p.inBoat ? state.boat : state.cart;
+    stepVehicle(v, p.inBoat, keys, dt); p.x = v.x; p.y = v.y;
   } else {
     const sprint = keys.has("shift") && p.stamina > 2;
     const speed = (sprint ? 5.6 : 3.4) * (inWater(p.x, p.y) ? 0.45 : 1);
@@ -166,6 +177,8 @@ function step(dt, t) {
     p.y = clamp(p.y + dy * speed * dt / 16, 40, WORLD.h - 40);
   }
 
+  const newPost = discoverPost(state);
+  if (newPost && state.travel.seen.size > 1) say(newPost.name + " stamped! Press T near a mast to sail back.", 5);
   for (const n of state.npcs) {
     n.x = n.home[0] + Math.sin(t / 2600 + n.phase) * 46;
     n.y = n.home[1] + Math.cos(t / 3100 + n.phase) * 30;
@@ -187,6 +200,7 @@ function step(dt, t) {
     }
   }
   const q = currentQuest();
+  if (q && q.collect && state.collected >= q.collect) completeQuest(); // shards found before accepting the errand also count
   if (q && q.target && state.objective && dist(p, state.objective) < 175) {
     if (q.id === "q4" && state.enemies.find((e) => e.kind === "warden").hp > 0) {
       say("Stone Warden: leave the marked ground. Space strikes, Z dodges, X releases 3 sparks.", 4);
@@ -250,9 +264,9 @@ function drawHud(t) {
   drawMinimap(ctx, canvas.width - 338, 18, 320, 232, state, t);
 
   ctx.fillStyle = "rgba(13,24,43,.72)";
-  ctx.beginPath(); ctx.roundRect(18, canvas.height - 58, 760, 42, 12); ctx.fill();
+  ctx.beginPath(); ctx.roundRect(18, canvas.height - 58, Math.min(canvas.width-36,1040), 42, 12); ctx.fill();
   ctx.fillStyle = "#dbe9ff"; ctx.font = "600 16px system-ui, sans-serif"; ctx.textAlign = "left";
-  ctx.fillText("WASD / arrows move · Shift sprint · E talk / drive / sail · Space or click fight · M map · Q quests", 36, canvas.height - 31);
+  ctx.fillText("WASD move | Shift sprint | E interact | Space fight | Z dodge | X pulse | B cargo | T windposts | M map | Q quests", 36, canvas.height - 31, Math.min(canvas.width-72,1004));
 
   if (state.message && performance.now() < state.messageUntil + 6000) {
     ctx.fillStyle = "rgba(20,16,8,.82)";
@@ -312,6 +326,7 @@ function drawFullMap(t) {
 
 // Deterministic poses for the submission screenshots (shots.json).
 function applyShot(name) {
+  travelShot(state, name);
   const p = state.player;
   if (name === "warden") {
     p.x = 660; p.y = 735; state.questIndex = 3;
@@ -322,7 +337,7 @@ function applyShot(name) {
     state.combat.danger = true; state.combat.pips = 3;
     say("The hollow ring rings out. Shelter inside the unlit center, or dodge beyond the amber edge.", 60);
   } else if(name === "eastreach"){
-    p.x=4390;p.y=1110;state.discovered.add("glassward");
+    p.x=4480;p.y=1180;state.discovered.add("glassward");
     say("Eastreach: read the tide gauge, collect an amber lens, and signal the missing pilot.",60);
   } else if (name === "village") {
     p.x = 1420; p.y = 1420; state.questIndex = 1; state.collected = 3; p.coins = 46;
@@ -355,11 +370,13 @@ say(state.message, shot ? 60 : 9);
 function frame(now) {
   const dt = Math.min(50, now - last);
   last = now;
-  if (!shot && !tradeSession.ledger) { step(dt, now); advanceTrade(state, tradeSession, dt); }
+  if (!shot && !tradeSession.ledger && !state.showMap && !state.showQuests) { step(dt, now); if(!state.travel.open && !state.travel.flight) advanceTrade(state, tradeSession, dt); }
   const cam = camera();
   drawWorld(ctx, cam, { w: canvas.width, h: canvas.height }, state, now);
+  drawTravelWorld(ctx, cam, { w: canvas.width, h: canvas.height }, state, now);
   drawHud(now);
-  if (!shot) drawTradeHud(ctx, { w: canvas.width, h: canvas.height }, state, tradeSession);
+  if (!shot && !state.travel.open && !state.travel.flight) drawTradeHud(ctx, { w: canvas.width, h: canvas.height }, state, tradeSession);
+  drawTravelLedger(ctx, canvas.width, canvas.height, state);
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
