@@ -42,8 +42,11 @@ poses: `?shot=eastreach`, `?shot=passage`, `?shot=waybill`,
 | F / B / R | Work a Shore Ledger station / cargo ledger / eat a smoked ration |
 | T, then 1–5 | Windpost route book; sailwing back to a mast you visited on foot |
 | K / L (in route book) | Save / load your journey in this browser |
+| G | Join a living-world encounter (tidal salvage, caravan escort, starglow watch) |
 | M | Full map of the Reach with every landmark labelled |
-| Q | Quest log |
+| Q | Quest log (also tracks the marsh-chime riddle) |
+| U / [ ] | Sound effects on/off and volume (material footsteps, hits, shards) |
+| N | Background music on/off (generative coastal harp, pads and sea wash) |
 
 ## The world
 
@@ -72,20 +75,29 @@ poses: `?shot=eastreach`, `?shot=passage`, `?shot=waybill`,
 - **Travel**: sail-cart (fast on roads) and ferry skiff with momentum
   handling, five discoverable windposts with animated sailwing returns,
   and a manual local save (K/L in the route book).
+- **Living world**: timed tidal-salvage, caravan-escort and starglow
+  encounters at six sites (green map markers, G to join), plus the
+  Lost Waybill marsh-chime riddle — read the dockside clues, ring three
+  chimes in order, earn 30 coins once.
+- **Synthesized audio, zero files**: event-driven material sound effects
+  and a generative WebAudio score (pentatonic harp, pad chords, sea wash;
+  darker at night). Both start only after your first key or click.
 - Everything is drawn in code on a canvas — houses, trees, water, the
   lighthouse beam — with zero image assets and zero network requests.
 
 ## Layout
 
-- `game/index.html` + 13 ES modules in `game/src/` (`world`, `eastreach`,
+- `game/index.html` + 18 ES modules in `game/src/` (`world`, `eastreach`,
   `render`, `atmosphere`, `east-art`, `combat`, `combat-art`, `activities`,
-  `trade-render`, `travel-motion`, `travel`, `travel-checkpoint`, `main`);
+  `trade-render`, `travel-motion`, `travel`, `travel-checkpoint`, `sfx`,
+  `music`, `encounters`, `encounter-art`, `marsh-chimes`, `main`);
   `game/file-entry.min.js` is generated from them for direct file opening
 - `main.ts` — Node 22 entry: copies `game/` + `screenshots/` to `/output`
   and writes `dossier.json` via `vendor/makefun-game.ts` (kit file, unchanged)
 - `screenshots/` — 4 real Chrome renders; `shots.json` lists their deep links
-- `tests/*.test.mjs` — world, eastreach, activities, combat, travel and
-  integration-checkpoint suites; run each with `node tests/<name>.test.mjs`
+- `tests/*.test.mjs` — world, eastreach, activities, combat, travel,
+  encounters, marsh-chimes, sfx, music and checkpoint suites;
+  run all with `node --test tests/*.test.mjs`
 - `docs/changes/` — per-system design and verification notes
 - `REQUIREMENTS.md` — competition rules and the expansion brief;
   `REVIEW_NOTES.md` — what was reviewed and landed, and from which branches

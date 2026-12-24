@@ -77,6 +77,23 @@ export function workRelay(site, log) {
   }
   return null;
 }
+// The relay is a local, optional objective. It never overwrites the story's
+// objective, which the quest engine still uses to advance the eight chapters.
+export function eastRelayRoute(state) {
+  const {player:p,eastRelay:r}=state;
+  if(!r||r.lit||p.x<EAST_BIOMES[0].x||state.travel?.flight) return null;
+  const options=[];
+  if(!r.tide) options.push(EAST_SITES[0]);
+  if(!r.lens) options.push(EAST_SITES[1]);
+  if(!options.length) options.push(EAST_SITES[2]);
+  const range=s=>Math.hypot(p.x-s.x,p.y-s.y);
+  const target=options.reduce((best,s)=>range(s)<range(best)?s:best);
+  const text=target.id==="gaugewheel"?"Chalkstep Waterworks: read the tide gauge (E).":
+    target.id==="glassward"?"Cinderkiln Village: collect the amber lens (E).":
+    "Kestrel Signal Cape: raise the fog signal (E).";
+  return {target,text,progress:Number(!!r.tide)+Number(!!r.lens)};
+}
+
 // Optional adapters for the integration branch's save service. Returning
 // null rejects contradictory progress instead of granting duplicate rewards.
 export function encodeEastRelay(state){

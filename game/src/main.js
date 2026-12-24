@@ -6,10 +6,14 @@ import { drawWorld, drawMinimap, label } from "./render.js";
 import { roster, newCombat, act, tickCombat, warning, encodeCombat, decodeCombat, applyCombat } from "./combat.js";
 import { newManifest, newTradeSession, tradeKey, advanceTrade, serializeTradeCargo, decodeTradeCargo } from "./activities.js";
 import { drawTradeHud } from "./trade-render.js";
-import { EAST_SITES, workRelay, encodeEastRelay, decodeEastRelay, applyEastRelay } from "./eastreach.js";
+import { EAST_SITES, workRelay, eastRelayRoute, encodeEastRelay, decodeEastRelay, applyEastRelay } from "./eastreach.js";
 import { chartLabels } from "./east-art.js";
 import { newTravel, stepVehicle, discoverPost, stepFlight } from "./travel-motion.js";
 import { drawTravelWorld, drawTravelLedger, travelInput, travelShot } from "./travel.js";
+
+import { createSfx, installSfxControls } from "./sfx.js";
+import { createMusic, installMusicControls } from "./music.js";
+import { newChimes, handleChime, encodeChimes, decodeChimes, applyChimes, drawChimeMap, drawChimeLog } from "./marsh-chimes.js";
 
 const canvas = document.getElementById("game");
 const ctx = canvas.getContext("2d");
@@ -29,10 +33,12 @@ export function makeState() {
     enemies,
     combat: newCombat(),
     provisions: newManifest(),
+    encounters: newEncounters(Date.now()>>>0),
     questIndex: 0,
     collected: 0,
     discovered: new Set(["harbor"]),
     eastRelay: {tide:false,lens:false,lit:false},
+    marshChimes: newChimes(),
     lit: false,
     won: false,
     dayPhase: 0.22,
@@ -47,14 +53,34 @@ export function makeState() {
 }
 
 import {registerCheckpointPart} from "./travel-checkpoint.js";
+import { newEncounters, tickEncounters, encounterKey, encodeEncounters, decodeEncounters, applyEncounters } from "./encounters.js";
+import { drawEncounterHud } from "./encounter-art.js";
 registerCheckpointPart("combat",encodeCombat,decodeCombat,applyCombat);
 registerCheckpointPart("provisions",serializeTradeCargo,decodeTradeCargo,(s,patch)=>{s.provisions=patch;Object.assign(tradeSession,newTradeSession());});
 registerCheckpointPart("east-relay",encodeEastRelay,decodeEastRelay,applyEastRelay);
+registerCheckpointPart("encounters",encodeEncounters,decodeEncounters,applyEncounters,true);
+registerCheckpointPart("marsh-chimes",encodeChimes,decodeChimes,applyChimes,true);
 const state = makeState();
 const tradeSession = newTradeSession();
 const keys = new Set();
 let mouse = { x: 0, y: 0, down: false };
 let last = performance.now();
+
+let soundStorage=null;
+if(!shot)try{soundStorage=window.localStorage;}catch{}
+const sfx=createSfx({disabled:!!shot,storage:soundStorage});
+const soundControls=installSfxControls(sfx,{hidden:!!shot});
+const music=createMusic({disabled:!!shot,storage:soundStorage});
+const musicControls=installMusicControls(music,{hidden:!!shot});
+let soundFocused=true;
+if(!shot){
+  const gesture=e=>{if(e.isTrusted){soundFocused=true;void sfx.unlock();void music.unlock();}};
+  addEventListener("pointerdown",gesture,{capture:true,passive:true});
+  addEventListener("keydown",gesture,{capture:true});
+  addEventListener("blur",()=>{soundFocused=false;sfx.setPaused(true);music.setPaused(true);});
+  addEventListener("focus",()=>{soundFocused=true;music.setPaused(false);});
+  document.addEventListener("visibilitychange",()=>{if(document.hidden){sfx.setPaused(true);music.setPaused(true);}else music.setPaused(false);});
+}
 
 function resize() {
   canvas.width = Math.min(innerWidth, 1600);
@@ -64,6 +90,7 @@ addEventListener("resize", resize);
 resize();
 
 addEventListener("keydown", (e) => {
+  if(soundControls.handleKey(e)||musicControls.handleKey(e)){keys.clear();mouse.down=false;return;}
   if (!shot) {
     const k=e.key.toLowerCase(), clearInput=()=>{keys.clear();mouse.down=false;e.preventDefault();};
     if (tradeSession.ledger) { if(!e.repeat)tradeKey(state,tradeSession,k); clearInput();return; }
@@ -80,13 +107,14 @@ addEventListener("keydown", (e) => {
       clearInput();return;
     }
     if(!e.repeat && tradeKey(state,tradeSession,k)){clearInput();return;}
+    if(!e.repeat && encounterKey(state,k)){e.preventDefault();return;}
   }
   keys.add(e.key.toLowerCase());
   if (e.key.toLowerCase() === "m" && !e.repeat) { state.showMap = !state.showMap; state.showQuests=false; keys.clear(); mouse.down=false; }
   if (e.key.toLowerCase() === "q" && !e.repeat) { state.showQuests = !state.showQuests; state.showMap=false; keys.clear(); mouse.down=false; }
-  if (e.key.toLowerCase() === "e") interact();
-  if (!e.repeat && e.key.toLowerCase() === "z") act(state, "dodge");
-  if (!e.repeat && e.key.toLowerCase() === "x") act(state, "pulse");
+  if (e.key.toLowerCase() === "e" && !e.repeat) interact();
+  if (!e.repeat && e.key.toLowerCase() === "z") playCombat("dodge");
+  if (!e.repeat && e.key.toLowerCase() === "x") playCombat("pulse");
   if (e.key === " ") { attack(); e.preventDefault(); }
 });
 addEventListener("keyup", (e) => keys.delete(e.key.toLowerCase()));
@@ -121,6 +149,7 @@ function completeQuest() {
   state.player.coins += q.reward;
   say(`Quest complete: ${q.title}  (+${q.reward} coins)`, 7);
   state.questIndex++;
+  sfx.cue("quest");
   const next = currentQuest();
   if (next) setTimeout(() => { if(currentQuest()===next) say(next.giver + ": " + next.text, 7); }, 2600);
   else { state.won = true; state.lit = true; }
@@ -138,6 +167,8 @@ function interact() {
     const action=workRelay(station.id,state.eastRelay);
     state.player.coins+=action.coins;say(action.text,7);return;
   }
+  const chime = handleChime(state);
+  if(chime){p.coins+=chime.coins;say(chime.text,8);return;}
   const npc = state.npcs.find((n) => dist(p, n) < 95);
   if (npc) {
     state.dialogue = { name: npc.name, lines: npc.lines, until: performance.now() + 7000 };
@@ -148,11 +179,17 @@ function interact() {
   if (lm) say(`${lm.icon} ${lm.name} — ${lm.blurb}`, 7);
 }
 
-function attack() { act(state, "swing"); }
+function playCombat(action) {
+  const hp=state.enemies.reduce((sum,e)=>sum+e.hp,0);
+  if(!act(state,action))return;
+  if(action==="dodge"||action==="pulse")sfx.cue(action);
+  else sfx.cue(state.enemies.reduce((sum,e)=>sum+e.hp,0)<hp?"hit":"attack");
+}
+function attack() { playCombat("swing"); }
 
 function step(dt, t) {
   if (state.travel.open) return;
-  if (stepFlight(state, dt)) { if (!state.travel.flight) say("The sailwing lands. Welcome back, courier.", 3); return; }
+  if (stepFlight(state, dt)) { if (!state.travel.flight) { refreshObjective(); say("The sailwing lands. Welcome back, courier.", 3); } return; }
   const p = state.player;
   state.dayPhase = (state.dayPhase + dt / 240000) % 1;
   let dx = (keys.has("d") || keys.has("arrowright") ? 1 : 0) - (keys.has("a") || keys.has("arrowleft") ? 1 : 0);
@@ -168,13 +205,17 @@ function step(dt, t) {
 
   if (p.inVehicle || p.inBoat) {
     const v = p.inBoat ? state.boat : state.cart;
-    stepVehicle(v, p.inBoat, keys, dt); p.x = v.x; p.y = v.y;
+    stepVehicle(v, p.inBoat, keys, dt); p.x = v.x; p.y = v.y; sfx.resetStride();
   } else {
+    const px=p.x,py=p.y;
     const sprint = keys.has("shift") && p.stamina > 2;
     const speed = (sprint ? 5.6 : 3.4) * (inWater(p.x, p.y) ? 0.45 : 1);
     p.stamina = clamp(p.stamina + (sprint && (dx || dy) ? -dt / 28 : dt / 45), 0, 100);
     p.x = clamp(p.x + dx * speed * dt / 16, 40, WORLD.w - 40);
     p.y = clamp(p.y + dy * speed * dt / 16, 40, WORLD.h - 40);
+    const terrain=biomeAt(p.x,p.y).id;
+    if(state.combat.roll>0)sfx.resetStride();
+    else sfx.walk(Math.hypot(p.x-px,p.y-py),inWater(p.x,p.y)?"water":terrain==="snow"?"snow":["dunes","shore","kilnland","terraces"].includes(terrain)?"sand":"grass",sprint);
   }
 
   const newPost = discoverPost(state);
@@ -183,10 +224,13 @@ function step(dt, t) {
     n.x = n.home[0] + Math.sin(t / 2600 + n.phase) * 46;
     n.y = n.home[1] + Math.cos(t / 3100 + n.phase) * 30;
   }
+  const hpBeforeCombat=p.hp;
   tickCombat(state, dt, dx, dy, WORLD);
+  if(p.hp<hpBeforeCombat)sfx.cue("hurt");
+  tickEncounters(state,dt);
   for (const s of state.shards) {
     if (!s.taken && dist(p, s) < 52) {
-      s.taken = true; state.collected++;
+      s.taken = true; state.collected++; sfx.cue("shard");
       say(`Tideglass shard collected (${state.collected} / 24). It hums like a struck bell.`, 4);
       const q = currentQuest();
       if (q && q.collect && state.collected >= q.collect) completeQuest();
@@ -224,7 +268,7 @@ function camera() {
   };
 }
 
-function drawHud(t) {
+function drawHud(t, viewState, relay) {
   const p = state.player, q = currentQuest();
   ctx.fillStyle = "rgba(13,24,43,.78)";
   ctx.beginPath(); ctx.roundRect(18, 18, 430, 118, 16); ctx.fill();
@@ -239,15 +283,16 @@ function drawHud(t) {
   ctx.fillStyle = "#ffe9b0"; ctx.font = "700 16px system-ui, sans-serif";
   ctx.fillText(`◆ ${state.collected}/24 shards    ● ${p.coins} coins`, 38, 126);
 
-  if (q) {
-    const d = state.objective ? Math.round(dist(p, state.objective) / 10) : 0;
+  if (q || relay) {
+    const d = viewState.objective ? Math.round(dist(p, viewState.objective) / 10) : 0;
     ctx.fillStyle = "rgba(13,24,43,.78)";
     ctx.beginPath(); ctx.roundRect(18, 150, 430, 108, 16); ctx.fill();
     ctx.strokeStyle = "rgba(127,212,232,.65)"; ctx.stroke();
     ctx.fillStyle = "#7fd4e8"; ctx.font = "800 15px system-ui, sans-serif";
-    ctx.fillText(`QUEST ${state.questIndex + 1}/${QUESTS.length} · ${q.title.toUpperCase()}`, 38, 178);
+    const heading = relay ? `SIDE QUEST · FOG-SIGNAL RELAY ${relay.progress}/3` : `QUEST ${state.questIndex + 1}/${QUESTS.length} · ${q.title.toUpperCase()}`;
+    ctx.fillText(heading, 38, 178);
     ctx.fillStyle = "#ffffff"; ctx.font = "600 17px system-ui, sans-serif";
-    wrapText(q.text, 38, 203, 392, 21);
+    wrapText(relay ? relay.text : q.text, 38, 203, 392, 21);
     ctx.fillStyle = "#ffd166"; ctx.font = "700 15px system-ui, sans-serif";
     ctx.fillText(`➤ follow the golden route · ${d} m`, 38, 248);
   } else {
@@ -261,12 +306,12 @@ function drawHud(t) {
     ctx.fillText(`Free-roam the Reach · ${state.collected}/24 shards · ${p.coins} coins`, canvas.width / 2, 206);
   }
 
-  drawMinimap(ctx, canvas.width - 338, 18, 320, 232, state, t);
+  drawMinimap(ctx, canvas.width - 338, 18, 320, 232, viewState, t);
 
   ctx.fillStyle = "rgba(13,24,43,.72)";
   ctx.beginPath(); ctx.roundRect(18, canvas.height - 58, Math.min(canvas.width-36,1040), 42, 12); ctx.fill();
   ctx.fillStyle = "#dbe9ff"; ctx.font = "600 16px system-ui, sans-serif"; ctx.textAlign = "left";
-  ctx.fillText("WASD move | Shift sprint | E interact | Space fight | Z dodge | X pulse | B cargo | T windposts | M map | Q quests", 36, canvas.height - 31, Math.min(canvas.width-72,1004));
+  ctx.fillText("WASD move | Shift sprint | E interact | Space fight | Z dodge | X pulse | B cargo | G encounters | T windposts | M map | Q quests", 36, canvas.height - 31, Math.min(canvas.width-72,1004));
 
   if (state.message && performance.now() < state.messageUntil + 6000) {
     ctx.fillStyle = "rgba(20,16,8,.82)";
@@ -277,7 +322,7 @@ function drawHud(t) {
     ctx.fillText(state.message, canvas.width / 2, canvas.height - 94);
   }
   if (state.showQuests) drawQuestLog();
-  if (state.showMap) drawFullMap(t);
+  if (state.showMap) drawFullMap(t, viewState);
 }
 
 function bar(x, y, w, h, frac, color, text) {
@@ -311,24 +356,29 @@ function drawQuestLog() {
     const done = i < state.questIndex, now = i === state.questIndex;
     ctx.fillStyle = done ? "#7ee08a" : now ? "#ffffff" : "#8fa3bf";
     ctx.font = `${now ? "800" : "600"} 19px system-ui, sans-serif`;
-    ctx.fillText(`${done ? "✓" : now ? "➤" : "○"} ${q.title} — ${q.text}`, canvas.width / 2 - 320, y);
+    ctx.fillText(`${done ? "✓" : now ? "➤" : "○"} ${q.title} — ${q.text}`, canvas.width / 2 - 320, y, 640);
   });
+  drawChimeLog(ctx,{w:canvas.width,h:canvas.height},state);
 }
 
-function drawFullMap(t) {
+function drawFullMap(t, viewState) {
   ctx.fillStyle = "rgba(8,16,30,.88)";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   const w = canvas.width - 160, h = canvas.height - 150;
-  drawMinimap(ctx, 80, 64, w, h, state, t);
-  chartLabels(ctx,LANDMARKS,80,64,w,h,WORLD,label);
-  label(ctx, "You are the orange dot · golden dashes = quest route · M to close", canvas.width / 2, canvas.height - 34, "#ffe9b0", 18, true);
+  drawMinimap(ctx, 80, 64, w, h, viewState, t);
+  const labelBoxes=chartLabels(ctx,LANDMARKS,80,64,w,h,WORLD,label);
+  drawChimeMap(ctx,80,64,w,h,WORLD,state,labelBoxes);
+  label(ctx, "Orange courier | gold = active quest route | cyan = chimes | green = events | M to close", canvas.width / 2, canvas.height - 34, "#ffe9b0", 16, true);
 }
 
 // Deterministic poses for the submission screenshots (shots.json).
 function applyShot(name) {
   travelShot(state, name);
   const p = state.player;
-  if (name === "warden") {
+  if(name==="encounter"){
+    p.x=470;p.y=2120;state.encounters={...newEncounters(),serial:1,cooldown:0,active:{site:"harbor-flotsam",id:1,left:30000,progress:0,mask:1,started:false}};
+    say("The washing tide: three courier crates washed onto Saltshore strand.",60);
+  } else if (name === "warden") {
     p.x = 660; p.y = 735; state.questIndex = 3;
     state.collected = 5; p.coins = 45;
     state.discovered = new Set(["harbor", "village", "tower", "ruins"]);
@@ -337,8 +387,8 @@ function applyShot(name) {
     state.combat.danger = true; state.combat.pips = 3;
     say("The hollow ring rings out. Shelter inside the unlit center, or dodge beyond the amber edge.", 60);
   } else if(name === "eastreach"){
-    p.x=4480;p.y=1180;state.discovered.add("glassward");
-    say("Eastreach: read the tide gauge, collect an amber lens, and signal the missing pilot.",60);
+    p.x=4474;p.y=1133;state.discovered.add("glassward");
+    say("Ione: “Press E by the kiln to pack a lens; then follow the road to Chalkstep.”",60);
   } else if (name === "village") {
     p.x = 1420; p.y = 1420; state.questIndex = 1; state.collected = 3; p.coins = 46;
     state.discovered = new Set(["harbor", "village", "tower", "bridge"]);
@@ -370,12 +420,17 @@ say(state.message, shot ? 60 : 9);
 function frame(now) {
   const dt = Math.min(50, now - last);
   last = now;
+  sfx.setPaused(!!shot||document.hidden||!soundFocused||tradeSession.ledger||state.showMap||state.showQuests||state.travel.open||!!state.travel.flight);
+  music.setNight(state.dayPhase>0.72||state.dayPhase<0.08);
   if (!shot && !tradeSession.ledger && !state.showMap && !state.showQuests) { step(dt, now); if(!state.travel.open && !state.travel.flight) advanceTrade(state, tradeSession, dt); }
   const cam = camera();
-  drawWorld(ctx, cam, { w: canvas.width, h: canvas.height }, state, now);
+  const relay = eastRelayRoute(state);
+  const viewState = relay ? {...state, objective:relay.target} : state;
+  drawWorld(ctx, cam, { w: canvas.width, h: canvas.height }, viewState, now);
   drawTravelWorld(ctx, cam, { w: canvas.width, h: canvas.height }, state, now);
-  drawHud(now);
+  drawHud(now, viewState, relay);
   if (!shot && !state.travel.open && !state.travel.flight) drawTradeHud(ctx, { w: canvas.width, h: canvas.height }, state, tradeSession);
+  if ((!shot || shot==="encounter") && !tradeSession.ledger && !state.travel.open && !state.travel.flight && !state.showMap && !state.showQuests) drawEncounterHud(ctx,{w:canvas.width,h:canvas.height},state);
   drawTravelLedger(ctx, canvas.width, canvas.height, state);
   requestAnimationFrame(frame);
 }

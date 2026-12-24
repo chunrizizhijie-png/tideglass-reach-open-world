@@ -5,8 +5,11 @@ import { WORLD, BIOMES, LAKES, SEA, ROAD, ROAD_NORTH, ROAD_WEST, LANDMARKS, HOUS
 import { paintGround, paintWater, paintSettlement, paintAir, paintConifer, paintStones, paintRoadMarks } from "./atmosphere.js";
 import { paintFoe, paintCombat } from "./combat-art.js";
 import { drawTradeStations } from "./trade-render.js";
+import { drawEncounterWorld, markEncounterMap } from "./encounter-art.js";
 import { EAST_ROADS } from "./eastreach.js";
 import { drawEastGround, drawEastBridge, drawEastChart, drawEastSite } from "./east-art.js";
+
+import { drawChimeWorld } from "./marsh-chimes.js";
 
 export function drawWorld(ctx, cam, view, state, t) {
   drawGround(ctx, cam, view);
@@ -23,8 +26,10 @@ export function drawWorld(ctx, cam, view, state, t) {
   paintSettlement(ctx, cam, view, t);
   if(cam.x+view.w>4000) drawEastBridge(ctx,cam);
   for (const lm of LANDMARKS) drawLandmark(ctx, lm, cam, t, state);
+  drawChimeWorld(ctx,cam,view,state,t);
   paintAir(ctx, cam, view, state, t);
   drawTradeStations(ctx, cam, view, state, t);
+  drawEncounterWorld(ctx,cam,view,state,t);
   for (const s of state.shards) if (!s.taken) drawShard(ctx, s.x - cam.x, s.y - cam.y, t);
   for (const e of state.enemies) paintFoe(ctx, e, cam, t);
   for (const n of state.npcs) drawPerson(ctx, n.x - cam.x, n.y - cam.y, n.color, n.name, t, false);
@@ -447,6 +452,7 @@ export function drawMinimap(ctx, x, y, w, h, state, t) {
   }
   ctx.font = "13px system-ui, sans-serif"; ctx.textAlign = "center";
   for (const lm of LANDMARKS) ctx.fillText(lm.icon, x + lm.x * sx, y + lm.y * sy + 4);
+  markEncounterMap(ctx,x,y,w,h,state);
   ctx.fillStyle = "#e4572e";
   ctx.beginPath(); ctx.arc(x + state.player.x * sx, y + state.player.y * sy, 6, 0, Math.PI * 2); ctx.fill();
   ctx.strokeStyle = "#fff"; ctx.lineWidth = 2.5; ctx.stroke();

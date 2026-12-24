@@ -43,3 +43,18 @@
   会话覆盖率；其验证结论已记在 `docs/changes/` 各篇里。
 - 旧截图 `04-lighthouse.jpg` 被 Boss 战图替换（地图图已展示 Eastreach，
   灯塔 pose 仍保留为 `?shot=lighthouse`）。
+
+## 第二轮（2026-12-24，基于 main b1420dd）
+
+dot 分支：dot/v2-eastreach-pose d2df898（雾信号 HUD/路线/地图对齐）、
+dot/v2-encounters ac823df（潮汐打捞/商队护送/星辉观测，6 地点）、
+dot/v2-sfx ce56da9（事件音效：脚步材质/打击/碎片/任务，无 BGM）、
+dot/v2-sidequests 1464852（沼泽风铃谜题）、dot/v2-integration 207e9e7
+（合并版，ahead 11）。红线干净：vendor/owner/LICENSE/README 徽章未动，
+零网络。选择性落地核心模块与 4 套新测试；未落地
+tests/encounters.chrome.mjs、tests/sfx.chrome.mjs（本机 QA 脚本，
+避免稀释会话覆盖率）。
+
+柿子补 BGM：game/src/music.js 生成式 WebAudio（五声音阶竖琴+pad
+和弦+海浪噪声，夜晚变暗），手势后启动、N/MUSIC 按钮静音、偏好
+本地保存、截图 pose 静音；tests/music.test.mjs 3 项。
