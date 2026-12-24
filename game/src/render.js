@@ -5,18 +5,23 @@ import { WORLD, BIOMES, LAKES, SEA, ROAD, ROAD_NORTH, ROAD_WEST, LANDMARKS, HOUS
 import { paintGround, paintWater, paintSettlement, paintAir, paintConifer, paintStones, paintRoadMarks } from "./atmosphere.js";
 import { paintFoe, paintCombat } from "./combat-art.js";
 import { drawTradeStations } from "./trade-render.js";
+import { EAST_ROADS } from "./eastreach.js";
+import { drawEastGround, drawEastBridge, drawEastChart, drawEastSite } from "./east-art.js";
 
 export function drawWorld(ctx, cam, view, state, t) {
   drawGround(ctx, cam, view);
   paintGround(ctx, cam, view, t);
   drawWater(ctx, cam, view, t);
   paintWater(ctx, cam, view, t, state.dayPhase);
+  drawEastGround(ctx,cam,view,t);
+  if(cam.x+view.w>2880) for(const road of EAST_ROADS) drawRoad(ctx,cam,road,19);
   drawRoad(ctx, cam, ROAD, 34);
   drawRoad(ctx, cam, ROAD_NORTH, 26);
   drawRoad(ctx, cam, ROAD_WEST, 26);
   for (const [road, width] of [[ROAD, 34], [ROAD_NORTH, 26], [ROAD_WEST, 26]]) paintRoadMarks(ctx, cam, view, road, width);
   drawScatter(ctx, cam, view, t);
   paintSettlement(ctx, cam, view, t);
+  if(cam.x+view.w>4000) drawEastBridge(ctx,cam);
   for (const lm of LANDMARKS) drawLandmark(ctx, lm, cam, t, state);
   paintAir(ctx, cam, view, state, t);
   drawTradeStations(ctx, cam, view, state, t);
@@ -170,8 +175,9 @@ function drawLandmark(ctx, lm, cam, t, state) {
   else if (lm.kind === "harbor") drawHarbor(ctx, t);
   else if (lm.kind === "market") drawMarket(ctx, t);
   else if (lm.kind === "village") drawWell(ctx, t);
+  else drawEastSite(ctx,lm,t,state);
   ctx.restore();
-  label(ctx, `${lm.icon} ${lm.name}`, x, y - (lm.kind === "village" ? 148 : 96), "#ffffff", 17, true);
+  label(ctx, `${lm.icon} ${lm.name}`, x, y - (lm.id==="semaphore"?166:lm.id==="glassward"?129:lm.kind==="village"?148:96), "#ffffff", 17, true);
 }
 
 function drawLighthouse(ctx, t, lit) {
@@ -431,6 +437,7 @@ export function drawMinimap(ctx, x, y, w, h, state, t) {
     road.forEach(([px, py], i) => i === 0 ? ctx.moveTo(x + px * sx, y + py * sy) : ctx.lineTo(x + px * sx, y + py * sy));
     ctx.stroke();
   }
+  drawEastChart(ctx,x,y,sx,sy);
   if (state.objective) {
     ctx.strokeStyle = "#ffd166"; ctx.lineWidth = 3; ctx.setLineDash([7, 6]); ctx.lineDashOffset = -t / 60;
     ctx.beginPath();
