@@ -10,9 +10,9 @@ const ids=(xs,allowed)=>Array.isArray(xs)&&xs.length<=allowed.length&&new Set(xs
 const parts=new Map();
 // Independent extensions may opt in. Each decoder validates and builds a
 // patch *before* any live mutation; apply must be a simple assignment.
-export function registerCheckpointPart(key, encode, decode, apply, optional=false) {
+export function registerCheckpointPart(key, encode, decode, apply, optional = false) {
   if (!/^[a-z][a-z0-9-]{0,40}$/.test(key)||parts.has(key)) throw Error("Duplicate/invalid checkpoint key");
-  parts.set(key,{encode,decode,apply,optional});
+  parts.set(key,{encode,decode,apply,optional:optional===true});
 }
 export function snapshot(s) {
   const p=s.player;
