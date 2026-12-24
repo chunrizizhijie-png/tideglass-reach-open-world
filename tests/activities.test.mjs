@@ -1,0 +1,34 @@
+import assert from "node:assert/strict";
+import { newManifest, newTradeSession, tradeKey, advanceTrade, tradeDial, currentTradeGoal, TRADE_STOPS, COMMISSIONS } from "../game/src/activities.js";
+import { inWater } from "../game/src/world.js";
+const state={player:{x:430,y:2020,hp:70,maxHp:100,stamina:80,coins:0},provisions:newManifest(),questIndex:0,collected:0};
+const session=newTradeSession(),go=id=>Object.assign(state.player,TRADE_STOPS.find(s=>s.id===id)), press=k=>tradeKey(state,session,k);
+function harvest(id){go(id);press("f");assert.ok(tradeDial(session));advanceTrade(state,session,1000);press("f");}
+for(const stop of TRADE_STOPS)assert.equal(inWater(stop.x,stop.y),false,stop.id+" reachable on dry ground");
+go("stall");press("f");assert.equal(state.player.coins,0);go("net");press("f");press("f");assert.equal(state.provisions.fish,0,"too-early cast not rewarded");
+press("f");go("lode");advanceTrade(state,session,1000);assert.equal(session.round,null,"walking away cancels");
+go("net");press("f");advanceTrade(state,session,6000);assert.equal(session.round,null,"timeout");
+state.player.inBoat=true;press("f");assert.equal(session.round,null);state.player.inBoat=false;
+state.showMap=true;assert.equal(press("b"),false);state.showMap=false;
+press("b");press("f");assert.equal(session.round,null);press("escape");
+harvest("net");assert.equal(currentTradeGoal(state.provisions).id,"hearth");
+go("hearth");press("f");assert.equal(state.provisions.meals,1);
+press("r");assert.equal(state.player.hp,100);assert.equal(state.player.stamina,100);assert.equal(state.provisions.meals,0);
+harvest("net");go("hearth");press("f");press("r");assert.equal(state.provisions.meals,1,"do not waste rations on full stats");
+go("stall");press("f");assert.equal(state.player.coins,18);assert.equal(state.provisions.delivered,1);
+harvest("lode");harvest("lode");harvest("net");go("hearth");press("f");go("stall");press("f");
+assert.equal(state.player.coins,50);assert.equal(state.provisions.delivered,2);
+harvest("lode");assert.equal(state.provisions.ore,2,"double yield unlocked");harvest("net");go("hearth");press("f");press("f");go("stall");press("f");
+assert.equal(state.player.coins,95);assert.equal(state.provisions.delivered,COMMISSIONS.length);
+press("f");assert.equal(state.player.coins,95,"no duplicate payouts");harvest("net");go("hearth");press("f");go("stall");press("f");assert.equal(state.player.coins,103);
+state.provisions.ore=11;harvest("lode");assert.equal(state.provisions.ore,12,"capacity enforced");press("f");assert.equal(session.round,null);
+assert.equal(state.questIndex,0);assert.equal(state.collected,0);assert.deepEqual(JSON.parse(JSON.stringify(state.provisions)),state.provisions);
+console.log("Shore Ledger: station reachability, timing, cancellation, inventory, consumption, all 3 commissions, upgrades and surplus trade passed.");
+
+import { decodeTradeCargo, serializeTradeCargo } from "../game/src/activities.js";
+assert.deepEqual(decodeTradeCargo(state, undefined), newManifest());
+assert.equal(decodeTradeCargo(state, {...newManifest(),ore:13}),null);
+assert.equal(decodeTradeCargo(state, {...newManifest(),fish:0.5}),null);
+assert.equal(decodeTradeCargo(state, {...newManifest(),delivered:4}),null);
+assert.deepEqual(serializeTradeCargo(state), state.provisions);
+console.log("Save adapters: old saves, bounds and strict integer checks passed.");

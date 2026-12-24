@@ -2,7 +2,8 @@
 import assert from "node:assert";
 import { WORLD, LANDMARKS, QUESTS, SHARDS, ROAD, inWater, biomeAt } from "../game/src/world.js";
 
-assert.equal(LANDMARKS.length, 10, "ten named landmarks");
+assert.ok(LANDMARKS.length >= 10, "the original ten named landmarks are retained");
+for(const id of ["harbor","village","lighthouse","windmill","ruins","shrine","cave","bridge","market","tower"]) assert.ok(LANDMARKS.some(l=>l.id===id),id);
 assert.equal(QUESTS.length, 8, "eight-quest chain");
 assert.equal(SHARDS.length, 24, "24 tideglass shards");
 for (const lm of LANDMARKS) {

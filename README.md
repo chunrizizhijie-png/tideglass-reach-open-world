@@ -6,24 +6,29 @@
 
 The Tideglass Lighthouse has gone dark, and its beam was cut from a single
 shard of sea-glass. You are the courier of the Reach: cross one hand-placed
-coastal vale — snowcap, pinewood, sunmeadow, amber dunes, bramblefen marsh,
-mirror lake and saltshore sea — on foot, by sail-cart and by ferry skiff,
-gather the fallen tideglass shards, ring the marsh bells, face the Stone
-Warden in the Sunken Court, and relight the lighthouse.
+coastal vale and its eastern annex — snowcap, pinewood, sunmeadow, amber
+dunes, bramblefen marsh, chalk terraces, ochre glasslands, mirror lake and
+saltshore sea — on foot, by sail-cart, ferry skiff and sailwing, gather the
+fallen tideglass shards, ring the marsh bells, work the Shore Ledger, face
+the Stone Warden in the Sunken Court, and relight the lighthouse.
 
 ![Lanternwick Village and the golden quest route](screenshots/01-lanternwick-village.jpg)
 
 ## Run it
 
-No build step and no network requests. Serve the static files and open them
-in desktop Chrome:
+No network requests. Open `game/index.html` directly in desktop Chrome
+(the generated classic-script entry `game/file-entry.min.js` works from
+disk; regenerate it with `node tools/build-file-entry.mjs` after editing
+`game/src/`), or serve the static files:
 
 ```sh
 node serve.ts   # then open http://localhost:8080
 ```
 
 Screenshot deep links (same file, query parameters): `?shot=village`,
-`?shot=drive`, `?shot=map`, `?shot=lighthouse` — see `shots.json`.
+`?shot=drive`, `?shot=map`, `?shot=warden` — see `shots.json`. Extra
+poses: `?shot=eastreach`, `?shot=passage`, `?shot=waybill`,
+`?shot=lighthouse`.
 
 ## How to play
 
@@ -31,40 +36,59 @@ Screenshot deep links (same file, query parameters): `?shot=village`,
 |---|---|
 | WASD / arrow keys | Walk (hold mouse to walk toward the cursor) |
 | Shift | Sprint (stamina) |
-| E | Talk to people · drive the sail-cart · sail the ferry skiff · hop off |
-| Space / mouse click | Swing your lantern staff (slimes, the Stone Warden) |
+| E | Talk to people · drive the sail-cart · sail the ferry skiff · work Eastreach stations · hop off |
+| Space / mouse click | Swing your lantern staff (each landed swing lights a spark) |
+| Z / X | Drift-step dodge (stamina) / lantern pulse (spend 3 sparks) |
+| F / B / R | Work a Shore Ledger station / cargo ledger / eat a smoked ration |
+| T, then 1–5 | Windpost route book; sailwing back to a mast you visited on foot |
+| K / L (in route book) | Save / load your journey in this browser |
 | M | Full map of the Reach with every landmark labelled |
 | Q | Quest log |
 
 ## The world
 
-- **One open map, 3600 × 2600**, six biomes (Frostcap Heights, Whisperpine
-  Wood, Sunmeadow, Amber Dunes, Bramblefen Marsh, Saltshore), three lakes
-  and the southern sea.
+- **One open map, 5000 × 2600**, nine biomes (Frostcap Heights,
+  Whisperpine Wood, Sunmeadow, Amber Dunes, Bramblefen Marsh, Saltshore,
+  Chalk Terraces, Ochre Glasslands, Lowglass Estuary), three lakes, a
+  tidal cut with a timber crossing, and the southern sea. A four-minute
+  day/night cycle, regional weather particles and lantern light.
 - **The Lantern Road** — a lantern-lit route linking harbor, village, lake
-  bridge, dune market and lighthouse, with branches to the ruins and shrine.
-  A golden dashed route always points to your current quest objective, on
-  the ground and on the minimap.
-- **10 named landmarks**: Saltshore Harbor, Lanternwick Village, Tideglass
-  Lighthouse, Miller's Windmill, Sunken Court Ruins, Frostcap Shrine,
-  Crystal Hollow, Mirror Bridge, Dune Market, Watchtower of Bells.
-- **8-quest story chain** from Mara the Ferryman to Captain Lio, five
+  bridge, dune market, lighthouse and the Eastreach loop. A golden dashed
+  route always points to your current quest objective, on the ground and
+  on the minimap.
+- **13 named landmarks**: the original ten plus Chalkstep Waterworks,
+  Cinderkiln Village and Kestrel Signal Cape, joined by an optional
+  fog-signal relay expedition (tide gauge + amber lens → signal mast).
+- **8-quest story chain** from Mara the Ferryman to Captain Lio, seven
   wandering NPCs with dialogue, 24 collectible tideglass shards, coins,
-  health and stamina, slime enemies and a Stone Warden boss.
-- **Two vehicles**: the dune sail-cart (fast on the road) and the ferry
-  skiff (sail the southern sea to the lighthouse).
+  health and stamina.
+- **Combat with readable telegraphs**: Reed Glops, Prism Moths and Salt
+  Skippers mark the ground before they strike; the Stone Warden alternates
+  a lane, a hollow ring with a safe center, and Three Chimes. Victories
+  forge two equipment tiers (Split-glass Lens, Foamstep Boots).
+- **Shore Ledger economy**: fish at the Bell Net, smoke rations at the
+  village hearth, mine ochre ore, and fill three named commissions at the
+  Packet Exchange (timing-band minigames, cargo ledger on B).
+- **Travel**: sail-cart (fast on roads) and ferry skiff with momentum
+  handling, five discoverable windposts with animated sailwing returns,
+  and a manual local save (K/L in the route book).
 - Everything is drawn in code on a canvas — houses, trees, water, the
   lighthouse beam — with zero image assets and zero network requests.
 
 ## Layout
 
-- `game/index.html` + `game/src/world.js` (world data), `game/src/render.js`
-  (canvas renderer), `game/src/main.js` (game logic, HUD, map, quests)
+- `game/index.html` + 13 ES modules in `game/src/` (`world`, `eastreach`,
+  `render`, `atmosphere`, `east-art`, `combat`, `combat-art`, `activities`,
+  `trade-render`, `travel-motion`, `travel`, `travel-checkpoint`, `main`);
+  `game/file-entry.min.js` is generated from them for direct file opening
 - `main.ts` — Node 22 entry: copies `game/` + `screenshots/` to `/output`
   and writes `dossier.json` via `vendor/makefun-game.ts` (kit file, unchanged)
 - `screenshots/` — 4 real Chrome renders; `shots.json` lists their deep links
-- `tests/world.test.mjs` — `node tests/world.test.mjs`
-- `REQUIREMENTS.md` — competition rules and the expansion brief
+- `tests/*.test.mjs` — world, eastreach, activities, combat, travel and
+  integration-checkpoint suites; run each with `node tests/<name>.test.mjs`
+- `docs/changes/` — per-system design and verification notes
+- `REQUIREMENTS.md` — competition rules and the expansion brief;
+  `REVIEW_NOTES.md` — what was reviewed and landed, and from which branches
 
 ---
 

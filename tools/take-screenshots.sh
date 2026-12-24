@@ -10,7 +10,7 @@ cd "$(dirname "$0")/.."
 : "${CHROME:?set CHROME to a Chrome/Chromium binary}"
 mkdir -p screenshots
 for pair in "01-lanternwick-village village" "02-sail-cart-road drive" \
-            "03-map-of-the-reach map" "04-lighthouse lighthouse"; do
+            "03-map-of-the-reach map" "04-stone-warden warden"; do
   set -- $pair
   "$CHROME" --disable-gpu --no-sandbox --hide-scrollbars \
     --window-size=1280,800 --virtual-time-budget=4000 \
