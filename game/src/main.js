@@ -38,6 +38,8 @@ import {
   HARBOR_START, newOpening, dismissOpening, advanceOpening, openingGuidance, guidanceTarget,
 } from "./onboarding.js";
 import { drawJourneyHud } from "./journey-hud.js";
+import { makePerspective } from "./perspective-camera.js";
+import { drawVista } from "./vista.js";
 
 /* ---------- small numeric helpers ---------------------------------------- */
 
@@ -49,7 +51,11 @@ const landmarkById = (id) => LANDMARKS.find((place) => place.id === id);
 
 const canvas = document.getElementById("game");
 const ctx = canvas.getContext("2d");
-const shotName = new URLSearchParams(location.search).get("shot") || "";
+const entryParams = new URLSearchParams(location.search);
+const shotName = entryParams.get("shot") || "";
+let vistaMode = entryParams.get("view") === "2d" ? "2d" : "3d";
+let vistaCamera = null;
+canvas.dataset.view = vistaMode;
 
 export function makeState() {
   const enemyRng = seededRandom("reach-enemies");
@@ -151,6 +157,7 @@ function fitCanvas() {
   canvas.width = Math.min(innerWidth, 1600);
   canvas.height = Math.min(innerHeight, 1000);
   activeCamera = null;
+  vistaCamera = null;
 }
 addEventListener("resize", fitCanvas);
 fitCanvas();
@@ -222,6 +229,13 @@ addEventListener("keydown", (event) => {
   heldKeys.add(key);
   if (event.repeat) {
     if (event.key === " ") { attack(); event.preventDefault(); }
+    return;
+  }
+  if (key === "v") {
+    vistaMode = vistaMode === "3d" ? "2d" : "3d";
+    canvas.dataset.view = vistaMode;
+    activeCamera = null; vistaCamera = null;
+    dropHeldInput(event);
     return;
   }
   if (key === "m") { state.showMap = !state.showMap; state.showQuests = false; dropHeldInput(); }
@@ -373,7 +387,21 @@ function readMoveVector(hero) {
     heldKeys.has("s") || heldKeys.has("arrowdown"),
     heldKeys.has("w") || heldKeys.has("arrowup"),
   );
-  if (pointer.down && !hero.inVehicle && !hero.inBoat) {
+  if (vistaMode === "3d" && !hero.inVehicle && !hero.inBoat) {
+    const cam = vistaCamera ?? makePerspective(hero, openingGuidance(state)?.target || state.objective,
+      { w: canvas.width, h: canvas.height });
+    if (pointer.down) {
+      const destination = cam.unprojectGround(pointer.x, pointer.y);
+      if (!destination) return [0, 0];
+      dx = destination.x - hero.x;
+      dy = destination.y - hero.y;
+      if (Math.hypot(dx, dy) < 9) return [0, 0];
+    } else {
+      const lateral = dx, forward = -dy;
+      dx = cam.rightX * lateral + cam.forwardX * forward;
+      dy = cam.rightY * lateral + cam.forwardY * forward;
+    }
+  } else if (pointer.down && !hero.inVehicle && !hero.inBoat) {
     const cam = camera();
     const destination = worldFromCanvas(pointer, cam);
     dx = Math.abs(destination.x - hero.x) < 4 ? 0 : Math.sign(destination.x - hero.x);
@@ -691,20 +719,28 @@ function frame(now) {
   const relay = eastRelayRoute(state);
   const openingGuide = shotName && shotName !== "opening" ? null : openingGuidance(state);
   const shownTarget = guidanceTarget(state, openingGuide, relay);
-  const viewState = { ...state, openingGuide, objective: shownTarget };
+  const viewState = { ...state, openingGuide, objective: shownTarget, vistaMode };
   const viewport = { w: canvas.width, h: canvas.height };
 
-  // The opening courier remains at the real Saltshore start. For the first
-  // panorama, the village-bound framing includes the coast and the shard.
-  activeCamera = composeCamera(state.player, state.questIndex === 0 && !relay
-    ? state.objective : viewState.objective, viewport, WORLD, activeCamera, dt);
-  const cam = activeCamera;
-  const sceneViewport = { w: cam.w, h: cam.h };
-  ctx.save();
-  ctx.scale(cam.scale, cam.scale);
-  drawWorld(ctx, cam, sceneViewport, viewState, now);
-  drawTravelWorld(ctx, cam, sceneViewport, state, now);
-  ctx.restore();
+  if (vistaMode === "3d") {
+    const vehicle = state.player.inVehicle ? state.cart : state.player.inBoat ? state.boat : null;
+    const target = vehicle ? {x:state.player.x + Math.cos(vehicle.angle) * 500,
+      y:state.player.y + Math.sin(vehicle.angle) * 500} : viewState.objective;
+    const orbit = overlaysOpen || state.travel.open || shotName ? 0 :
+      ((heldKeys.has(".") ? 1 : 0) - (heldKeys.has(",") ? 1 : 0)) * dt * .0025;
+    vistaCamera = makePerspective(state.player, target, viewport, vistaCamera, dt, orbit);
+    drawVista(ctx, vistaCamera, viewState, now);
+  } else {
+    activeCamera = composeCamera(state.player, state.questIndex === 0 && !relay
+      ? state.objective : viewState.objective, viewport, WORLD, activeCamera, dt);
+    const cam = activeCamera;
+    const sceneViewport = { w: cam.w, h: cam.h };
+    ctx.save();
+    ctx.scale(cam.scale, cam.scale);
+    drawWorld(ctx, cam, sceneViewport, viewState, now);
+    drawTravelWorld(ctx, cam, sceneViewport, state, now);
+    ctx.restore();
+  }
   drawHud(now, viewState, relay);
   if (!shotName && !state.travel.open && !state.travel.flight) {
     drawTradeHud(ctx, viewport, state, tradeSession);
