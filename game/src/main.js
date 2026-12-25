@@ -5,6 +5,7 @@ import {
   WORLD, LANDMARKS, NPCS, QUESTS, SHARDS, SEA, inWater, biomeAt, seededRandom,
 } from "./world.js";
 import { drawWorld, drawMinimap, label } from "./render.js";
+import { composeCamera, canvasPoint, worldFromCanvas } from "./camera.js";
 import {
   roster, newCombat, act, tickCombat, warning,
   encodeCombat, decodeCombat, applyCombat,
@@ -100,6 +101,7 @@ const state = makeState();
 const tradeSession = newTradeSession();
 const heldKeys = new Set();
 const pointer = { x: 0, y: 0, down: false };
+let activeCamera = null;
 let previousFrameAt = performance.now();
 
 /* ---------- audio --------------------------------------------------------- */
@@ -147,6 +149,7 @@ if (!shotName) {
 function fitCanvas() {
   canvas.width = Math.min(innerWidth, 1600);
   canvas.height = Math.min(innerHeight, 1000);
+  activeCamera = null;
 }
 addEventListener("resize", fitCanvas);
 fitCanvas();
@@ -228,17 +231,19 @@ addEventListener("keydown", (event) => {
   if (event.key === " ") { attack(); event.preventDefault(); }
 });
 addEventListener("keyup", (event) => heldKeys.delete(event.key.toLowerCase()));
-canvas.addEventListener("mousemove", (event) => {
-  pointer.x = event.offsetX;
-  pointer.y = event.offsetY;
-});
+function updatePointer(event) {
+  const point = canvasPoint(event.clientX, event.clientY, canvas.getBoundingClientRect(),
+    { w: canvas.width, h: canvas.height });
+  pointer.x = point.x;
+  pointer.y = point.y;
+}
+canvas.addEventListener("mousemove", updatePointer);
 canvas.addEventListener("mousedown", (event) => {
   const blocked = tradeSession.ledger || state.travel.open || state.travel.flight
     || state.showMap || state.showQuests;
   if (blocked) return;
   pointer.down = true;
-  pointer.x = event.offsetX;
-  pointer.y = event.offsetY;
+  updatePointer(event);
   attack();
 });
 addEventListener("mouseup", () => { pointer.down = false; });
@@ -369,8 +374,9 @@ function readMoveVector(hero) {
   );
   if (pointer.down && !hero.inVehicle && !hero.inBoat) {
     const cam = camera();
-    dx = Math.sign(pointer.x + cam.x - hero.x);
-    dy = Math.sign(pointer.y + cam.y - hero.y);
+    const destination = worldFromCanvas(pointer, cam);
+    dx = Math.abs(destination.x - hero.x) < 4 ? 0 : Math.sign(destination.x - hero.x);
+    dy = Math.abs(destination.y - hero.y) < 4 ? 0 : Math.sign(destination.y - hero.y);
   }
   const magnitude = Math.hypot(dx, dy) || 1;
   return [dx / magnitude, dy / magnitude];
@@ -497,11 +503,8 @@ function step(dt, t) {
 }
 
 function camera() {
-  const hero = state.player;
-  return {
-    x: clamp(hero.x - canvas.width / 2, 0, Math.max(0, WORLD.w - canvas.width)),
-    y: clamp(hero.y - canvas.height / 2, 0, Math.max(0, WORLD.h - canvas.height)),
-  };
+  return activeCamera ?? composeCamera(state.player, state.objective,
+    { w: canvas.width, h: canvas.height }, WORLD);
 }
 
 /* ---------- HUD ----------------------------------------------------------- */
@@ -795,15 +798,23 @@ function frame(now) {
     }
   }
 
-  const cam = camera();
   const relay = eastRelayRoute(state);
   const openingGuide = shotName && shotName !== "opening" ? null : openingGuidance(state);
   const shownTarget = guidanceTarget(state, openingGuide, relay);
   const viewState = { ...state, openingGuide, objective: shownTarget };
   const viewport = { w: canvas.width, h: canvas.height };
 
-  drawWorld(ctx, cam, viewport, viewState, now);
-  drawTravelWorld(ctx, cam, viewport, state, now);
+  // The opening courier remains at the real Saltshore start. For the first
+  // panorama, the village-bound framing includes the coast and the shard.
+  activeCamera = composeCamera(state.player, state.questIndex === 0 && !relay
+    ? state.objective : viewState.objective, viewport, WORLD, activeCamera, dt);
+  const cam = activeCamera;
+  const sceneViewport = { w: cam.w, h: cam.h };
+  ctx.save();
+  ctx.scale(cam.scale, cam.scale);
+  drawWorld(ctx, cam, sceneViewport, viewState, now);
+  drawTravelWorld(ctx, cam, sceneViewport, state, now);
+  ctx.restore();
   drawHud(now, viewState, relay);
   if (!shotName && !state.travel.open && !state.travel.flight) {
     drawTradeHud(ctx, viewport, state, tradeSession);
