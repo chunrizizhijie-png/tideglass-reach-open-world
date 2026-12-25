@@ -84,7 +84,7 @@ function paleGroundMark(ctx, x, y, seedA, seedB, icy) {
 
 function grassTuft(ctx, x, y, col, row, seedA, seedB, biomeId, t) {
   const blades = biomeId === "marsh" ? 6 : 3 + Math.floor(3 * seedB);
-  const dark = biomeId === "pine" ? "#1c543b88" : "#49714199";
+  const dark = biomeId === "pine" ? "#1b473f9c" : biomeId === "marsh" ? "#315d489a" : "#456e4399";
   for (let q = 0; q < blades; q++) {
     const lean = (q - blades * .5) * 4;
     const height = 4 + 10 * hashCell(col, row, q + 5);
@@ -232,9 +232,21 @@ function drawCottage(ctx, x, y, roofColour, t, variant) {
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
   fillFlat(ctx, "#333a3938", [-44, 27, 28, 10, 83, 42, 60, 55, -18, 48]); // cast shadow
-  fillFlat(ctx, "#b49778", [28, -7, 52, -22, 52, 19, 28, 36]);           // side wall
+  fillFlat(ctx, "#a99270", [28, -7, 52, -22, 52, 19, 28, 36]);           // side wall
   fillFlat(ctx, "#f1d7ac", [-43, -9, 29, -9, 29, 35, -43, 35]);         // front wall
-  fillBox(ctx, "#ceb68f", -43, 27, 72, 8);
+  // Base stonework, shadows below eaves and a few surface grooves.
+  fillBox(ctx, "#d0c0a1", -43, 26, 72, 10);
+  fillBox(ctx, "#7c654b3d", -43, -6, 72, 6);
+  for(let floor=0;floor<2;floor++){
+    for(let stone=0;stone<6;stone++){
+      const sx=-42+stone*12+(floor%2)*4;
+      if(sx+10>29)continue;
+      fillBox(ctx, floor%2?"#b4ad94":"#c9ba9c",sx,28+floor*4,10.5,3);
+    }
+  }
+  for(let plank=0;plank<3;plank++){
+    strokeFlat(ctx,"#7b65494d",1.2,[30,8+plank*7,50,-2+plank*7]);
+  }
   fillBox(ctx, "#725b45", -43, 32, 73, 3);
   drawChimney(ctx, variant % 2 === 0 ? -1 : 13, -52, t, variant * .11);
   cottageRoof(ctx, roofColour);
@@ -242,7 +254,10 @@ function drawCottage(ctx, x, y, roofColour, t, variant) {
   // Door with a lit knob.
   fillBox(ctx, "#6d493b", -9, 10, 15, 23);
   fillBox(ctx, "#a06c49", -7, 12, 11, 20);
+  strokeFlat(ctx,"#e6b784",1.0,[-3,14,-3,31]);
   fillBox(ctx, "#f0c277", 2, 22, 2, 2);
+  fillFlat(ctx,"#8a7d63",[-12,33,9,33,14,39,-17,39]);
+  fillFlat(ctx,"#c8b999",[-13,32,10,32,13,36,-16,36]);
   for (const windowX of [-32, 11]) cottageWindow(ctx, windowX);
   strokeFlat(ctx, "#795c48", 1.4, [37, -3, 48, -9]);
   strokeFlat(ctx, "#795c48", 1.4, [37, 4, 48, -2]);
@@ -474,17 +489,54 @@ function drawConiferTiers(ctx, icy) {
   }
 }
 
+function broadleafCrown(ctx, rand, t, coastal = false) {
+  // Layered irregular lobes and leaf clusters: an orchard canopy distinct
+  // from the pine silhouette. Highlights follow the same upper-left sun.
+  const scaleY = coastal ? .83 : 1;
+  const drift = Math.sin(t / 1600 + rand * 9) * 1.3;
+  ctx.save(); ctx.translate(coastal ? 9 : 0, -9); ctx.scale(1,scaleY);
+  const palette = coastal ? ["#325d52","#4f7865","#81a87d"] : ["#315b40","#54834d","#8ea95b"];
+  fillFlat(ctx,"#7a6245",[-4,11,-2,-28,-11,-38,-6,-40,1,-30,13,-45,16,-41,6,-28,4,11]);
+  const lobes=[[-22,-30,19,15],[-16,-48,21,18],[4,-55,21,19],[21,-44,19,16],[24,-28,17,16],[3,-26,24,17],[-9,-31,20,20]];
+  for(let i=0;i<lobes.length;i++){
+    const [cx,cy,rx,ry]=lobes[i];
+    const wobble = (hashCell(i,Math.floor(rand*100),8)-.5)*5;
+    fillEllipse(ctx,palette[0],cx+drift+wobble,cy+2,rx,ry);
+    fillEllipse(ctx,palette[1],cx+drift-2,cy-3,rx*.86,ry*.86);
+  }
+  for(let i=0;i<40;i++){
+    const r=hashCell(i,Math.floor(rand*301),6), theta=i*2.399963;
+    const x=Math.cos(theta)*35*Math.sqrt(r)+drift-4;
+    const y=-39+Math.sin(theta)*24*Math.sqrt(r);
+    const leafScale=3.8+hashCell(i,Math.floor(rand*71),4)*3.2;
+    const colour=i%5===0?palette[0]:i%3===0?palette[2]:palette[1];
+    ctx.save();ctx.translate(x,y);ctx.rotate(theta*.7);
+    fillEllipse(ctx,colour,0,0,leafScale,leafScale*.55);
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
 export function paintConifer(ctx, x, y, rand, biome, t) {
-  const scale = .72 + rand * .83;
+  const scale = .77 + rand * .82;
   ctx.save();
   ctx.translate(x, y);
   ctx.scale(scale, scale);
-  fillEllipse(ctx, "#294b413a", 9, 4, 27, 7);
-  fillFlat(ctx, "#70553c", [-3, -27, 4, -27, 5, 3, -4, 3]);
-  fillBox(ctx, "#a07d4f", -2, -14, 1.7, 12);
+  // Long cast shadows + a compact contact shadow ground each tree.
+  fillFlat(ctx, "#25443932",[-12,0,5,-11,53,17,67,23,35,22,14,10]);
+  fillEllipse(ctx, "#294b4149", 5, 4, 22, 6);
+  fillFlat(ctx, "#6c5139", [-3, -31, 4, -31, 5, 3, -4, 3]);
+  fillBox(ctx, "#b18b5f", -3, -17, 1.7, 18);
   if (biome === "dunes") drawPalm(ctx, rand, t);
   else if (biome === "marsh") drawWillow(ctx, rand, t);
+  else if (biome === "shore" || biome === "estuary") broadleafCrown(ctx,rand,t,true);
+  else if (biome === "meadow" && rand < .62) broadleafCrown(ctx,rand,t,false);
   else drawConiferTiers(ctx, biome === "snow");
+  // Sparse amber lichen beneath old woodland trunks.
+  if(rand > .68) {
+    fillEllipse(ctx,"#d0b16e", -6, 3, 3.1, 1.7);
+    fillEllipse(ctx,"#e4c881", -6.5, 2, 1.7, .7);
+  }
   ctx.restore();
 }
 
