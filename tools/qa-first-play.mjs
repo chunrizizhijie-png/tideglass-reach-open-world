@@ -25,6 +25,7 @@ const browser = await chromium.launch({
 const checkpointKey = "tideglass-reach:waybill:v1";
 const url = pathToFileURL(path.join(repo, "game", "index.html")).href;
 const world = await import(pathToFileURL(path.join(repo, "game", "src", "world.js")));
+const guidance = baseline ? null : await import(pathToFileURL(path.join(repo, "game", "src", "quest-guidance.js")));
 const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 });
 const errors = [], network = [];
 // Collect actual canvas text without changing the values or draw call.
@@ -73,6 +74,21 @@ async function hold(keys, ms) {
   finally { for (const key of [...keys].reverse()) await page.keyboard.up(key); }
 }
 const gap = (p,q) => Math.hypot(p.x-q.x,p.y-q.y);
+function assertDryPath(points, description) {
+  assert(points.length >= 2, description + " absent");
+  for (let i=1; i<points.length; i++) {
+    const a=points[i-1], b=points[i], steps=Math.max(1, Math.ceil(gap(a,b)/15));
+    for (let j=0; j<=steps; j++) {
+      assert(!world.inWater(a.x+(b.x-a.x)*j/steps, a.y+(b.y-a.y)*j/steps),
+        description + " intersects water");
+    }
+  }
+}
+function assertDirectionText(actual, player, target) {
+  const read=guidance.routeReading(player,target);
+  const pattern = new RegExp(read.direction + "[\\s·]+" + read.metres + "\\s*m\\s*/\\s*GOLD PATH", "i");
+  assert(actual.some(t => pattern.test(t)), "HUD bearing or metres must match the actual active target: " + pattern);
+}
 async function walkTo(destination, radius, maxSteps = 16) {
   let s = await snapshot();
   for (let i=0; i<maxSteps && gap(s.p,destination)>radius; i++) {
@@ -110,6 +126,10 @@ try {
   // First action is a fresh shard in the same harbor, counted by live state.
   const firstShard = world.SHARDS.find(s => s.id === 21);
   assert(firstShard, "Expected original starter shard #21");
+  if (guidance) {
+    assertDryPath(guidance.guidancePath(start.p, firstShard),"Starter shard route");
+    assertDirectionText(opening,start.p,firstShard);
+  }
   const t0 = Date.now();
   const afterShard = await walkTo(firstShard, 35);
   const secs = (Date.now()-t0)/1000;
@@ -124,6 +144,9 @@ try {
     assert(nextText.some(t => /Reach Lanternwick Village/i.test(t)),
       "After collection, prompt/route must direct toward the main quest");
     assert(!nextText.some(t => /find your first shard/i.test(t)), "Completed opening prompt must disappear");
+    const village = world.LANDMARKS.find(l => l.id==="village");
+    assertDryPath(guidance.guidancePath(afterShard.p,village),"From starter to Lanternwick");
+    assertDirectionText(nextText,afterShard.p,village);
   }
   await screenshot("02-real-shard-picked-up");
   // Mouse walk is exercised from a settled, open-world position.
@@ -145,7 +168,6 @@ try {
   // Where the road-guidance module exists, walk its actual waypoints rather
   // than teleporting or cutting a straight line across the fen.
   if (!baseline) {
-    const guidance = await import(pathToFileURL(path.join(repo, "game", "src", "quest-guidance.js")));
     const points = guidance.guidancePath(afterMap.p, village);
     for (const p of points.slice(1,-1)) await walkTo(p, 53);
     log.push({ followedRoute: points });
