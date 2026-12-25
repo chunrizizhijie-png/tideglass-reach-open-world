@@ -118,6 +118,17 @@ export function drawWorld(ctx, cam, view, state, t) {
   for (const shard of state.shards) {
     if (!shard.taken) drawShard(ctx, shard.x - cam.x, shard.y - cam.y, t);
   }
+  // Draw the optional first objective beacon above the shard's own glow.
+  // The path and the marker point to the same real, collectable world item.
+  if (state.openingGuide && state.objective) {
+    const gx = state.objective.x - cam.x, gy = state.objective.y - cam.y;
+    ctx.save();
+    ctx.fillStyle = "#2d2820";
+    polygon(ctx, [[gx-12,gy-48],[gx+12,gy-48],[gx,gy-31]]);
+    ctx.fillStyle = "#ffe39a";
+    polygon(ctx, [[gx-9,gy-46],[gx+9,gy-46],[gx,gy-34]]);
+    ctx.restore();
+  }
   for (const foe of state.enemies) paintFoe(ctx, foe, cam, t);
   for (const person of state.npcs) {
     drawPerson(ctx, person.x - cam.x, person.y - cam.y, person.color, null, t, false);
@@ -250,9 +261,14 @@ function plantRoadLanterns(ctx, cam, points) {
 
 /* ---------- scatter ------------------------------------------------------ */
 
+// Cache static placement constraints once instead of scanning roads, houses,
+// landmarks and sorting the trees again for every animation frame.
+const SCENIC_FLOWERS = FLOWERS.filter(([x,y]) => clearScenicSpace(x,y,2));
+const SCENIC_ROCKS = ROCKS.filter(([x,y]) => clearScenicSpace(x,y,15));
+const SCENIC_TREES = TREES.filter(([x,y]) => clearScenicSpace(x,y,26)).sort((a,b) => a[1]-b[1]);
 function scatterFloraAndStone(ctx, cam, view, t) {
-  for (const [fx, fy, seed] of FLOWERS) {
-    if (!visible(fx, fy, cam, view, 30) || !clearScenicSpace(fx, fy, 2)) continue;
+  for (const [fx, fy, seed] of SCENIC_FLOWERS) {
+    if (!visible(fx, fy, cam, view, 30)) continue;
     const x = fx - cam.x, y = fy - cam.y;
     ctx.fillStyle = "#254f393c";
     oval(ctx, x + 1, y + 3, 4.4, 1.8);
@@ -266,15 +282,13 @@ function scatterFloraAndStone(ctx, cam, view, t) {
     ctx.fillStyle = "#e7c88e";
     disc(ctx, x, y, 1.2);
   }
-  for (const [rx, ry, seed] of ROCKS) {
-    if (!visible(rx, ry, cam, view, 60) || !clearScenicSpace(rx, ry, 15)) continue;
+  for (const [rx, ry, seed] of SCENIC_ROCKS) {
+    if (!visible(rx, ry, cam, view, 60)) continue;
     paintStones(ctx, rx - cam.x, ry - cam.y, 10 + seed * 22, seed);
   }
   // Painter's order: northern trees first so southern ones overlap them.
-  const grove = TREES
-    .filter(([tx, ty]) => visible(tx, ty, cam, view, 140) && clearScenicSpace(tx, ty, 26))
-    .sort((a, b) => a[1] - b[1]);
-  for (const [tx, ty, seed] of grove) {
+  for (const [tx, ty, seed] of SCENIC_TREES) {
+    if (!visible(tx, ty, cam, view, 140)) continue;
     drawTree(ctx, tx - cam.x, ty - cam.y, seed, biomeAt(tx, ty).id, t);
   }
 }
@@ -724,7 +738,7 @@ function paintWell(ctx) {
     ctx.beginPath();ctx.moveTo(-10+27*q,-90-10*q);ctx.lineTo(-45+78*q,-54+2*q);ctx.stroke();
   }
   block(ctx,-6,-110,12,11,"#5b5845");
-  ctx.fillStyle="#eccf76";disc(ctx,0,-112,5.0); 
+  ctx.fillStyle="#eccf76";disc(ctx,0,-112,5.0);
   ctx.fillStyle="#fef3b6";disc(ctx,-1,-113,2.2);
 }
 
