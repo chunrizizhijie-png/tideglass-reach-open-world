@@ -5,6 +5,7 @@ import {
   WORLD, LANDMARKS, NPCS, QUESTS, SHARDS, SEA, inWater, biomeAt, seededRandom,
 } from "./world.js";
 import { drawWorld, drawMinimap, label } from "./render.js";
+import { composeCamera, canvasPoint, worldFromCanvas } from "./camera.js";
 import {
   roster, newCombat, act, tickCombat, warning,
   encodeCombat, decodeCombat, applyCombat,
@@ -33,6 +34,10 @@ import {
   encodeEncounters, decodeEncounters, applyEncounters,
 } from "./encounters.js";
 import { drawEncounterHud } from "./encounter-art.js";
+import {
+  HARBOR_START, newOpening, dismissOpening, advanceOpening, openingGuidance, guidanceTarget,
+} from "./onboarding.js";
+import { drawJourneyHud } from "./journey-hud.js";
 
 /* ---------- small numeric helpers ---------------------------------------- */
 
@@ -50,7 +55,7 @@ export function makeState() {
   const enemyRng = seededRandom("reach-enemies");
   return {
     player: {
-      x: 430, y: 2020, vx: 0, vy: 0,
+      ...HARBOR_START, vx: 0, vy: 0,
       hp: 100, maxHp: 100, stamina: 100, coins: 0,
       facing: 1, inVehicle: false, inBoat: false,
     },
@@ -64,6 +69,7 @@ export function makeState() {
     provisions: newManifest(),
     encounters: newEncounters(Date.now() >>> 0),
     questIndex: 0,
+    opening: newOpening(),
     collected: 0,
     discovered: new Set(["harbor"]),
     eastRelay: { tide: false, lens: false, lit: false },
@@ -71,7 +77,7 @@ export function makeState() {
     lit: false,
     won: false,
     dayPhase: 0.22,
-    message: "Mara: “The lighthouse went dark. Follow the Lantern Road to Lanternwick Village.”",
+    message: "Mara: “That tideglass washed ashore when our lighthouse went dark.”",
     messageUntil: 0,
     dialogue: null,
     showMap: false,
@@ -96,6 +102,7 @@ const state = makeState();
 const tradeSession = newTradeSession();
 const heldKeys = new Set();
 const pointer = { x: 0, y: 0, down: false };
+let activeCamera = null;
 let previousFrameAt = performance.now();
 
 /* ---------- audio --------------------------------------------------------- */
@@ -143,6 +150,7 @@ if (!shotName) {
 function fitCanvas() {
   canvas.width = Math.min(innerWidth, 1600);
   canvas.height = Math.min(innerHeight, 1000);
+  activeCamera = null;
 }
 addEventListener("resize", fitCanvas);
 fitCanvas();
@@ -165,7 +173,11 @@ function modalKeyConsumed(event, key) {
   }
   if (state.travel.open || state.travel.flight || key === "t") {
     tradeSession.round = null;
-    if (travelInput(state, event, refreshObjective)) {
+    if (travelInput(state, event, () => {
+      // A loaded save is an existing journey, not a first-time tutorial.
+      dismissOpening(state);
+      refreshObjective();
+    })) {
       dropHeldInput(event);
       return true;
     }
@@ -220,17 +232,19 @@ addEventListener("keydown", (event) => {
   if (event.key === " ") { attack(); event.preventDefault(); }
 });
 addEventListener("keyup", (event) => heldKeys.delete(event.key.toLowerCase()));
-canvas.addEventListener("mousemove", (event) => {
-  pointer.x = event.offsetX;
-  pointer.y = event.offsetY;
-});
+function updatePointer(event) {
+  const point = canvasPoint(event.clientX, event.clientY, canvas.getBoundingClientRect(),
+    { w: canvas.width, h: canvas.height });
+  pointer.x = point.x;
+  pointer.y = point.y;
+}
+canvas.addEventListener("mousemove", updatePointer);
 canvas.addEventListener("mousedown", (event) => {
   const blocked = tradeSession.ledger || state.travel.open || state.travel.flight
     || state.showMap || state.showQuests;
   if (blocked) return;
   pointer.down = true;
-  pointer.x = event.offsetX;
-  pointer.y = event.offsetY;
+  updatePointer(event);
   attack();
 });
 addEventListener("mouseup", () => { pointer.down = false; });
@@ -361,8 +375,9 @@ function readMoveVector(hero) {
   );
   if (pointer.down && !hero.inVehicle && !hero.inBoat) {
     const cam = camera();
-    dx = Math.sign(pointer.x + cam.x - hero.x);
-    dy = Math.sign(pointer.y + cam.y - hero.y);
+    const destination = worldFromCanvas(pointer, cam);
+    dx = Math.abs(destination.x - hero.x) < 4 ? 0 : Math.sign(destination.x - hero.x);
+    dy = Math.abs(destination.y - hero.y) < 4 ? 0 : Math.sign(destination.y - hero.y);
   }
   const magnitude = Math.hypot(dx, dy) || 1;
   return [dx / magnitude, dy / magnitude];
@@ -398,10 +413,16 @@ function moveOnFoot(hero, dx, dy, dt) {
 function collectShards(hero) {
   for (const shard of state.shards) {
     if (shard.taken || gap(hero, shard) >= 52) continue;
+    const firstFind = state.opening?.active && state.collected === 0;
     shard.taken = true;
     state.collected += 1;
     sfx.cue("shard");
-    say(`Tideglass shard collected (${state.collected} / 24). It hums like a struck bell.`, 4);
+    if (firstFind) {
+      dismissOpening(state);
+      say("First shard secured! Follow the golden route to Lanternwick Village.", 5);
+    } else {
+      say(`Tideglass shard collected (${state.collected} / 24). It hums like a struck bell.`, 4);
+    }
     const quest = activeQuest();
     if (quest?.collect && state.collected >= quest.collect) finishQuest();
     refreshObjective();
@@ -438,6 +459,7 @@ function checkQuestArrival(hero) {
 function step(dt, t) {
   if (state.travel.open) return;
   if (stepFlight(state, dt)) {
+    dismissOpening(state);
     if (!state.travel.flight) {
       refreshObjective();
       say("The sailwing lands. Welcome back, courier.", 3);
@@ -477,15 +499,13 @@ function step(dt, t) {
   collectShards(hero);
   noteDiscoveries(hero);
   checkQuestArrival(hero);
+  advanceOpening(state);
   hero.hp = clamp(hero.hp + dt / 2600, 0, hero.maxHp);
 }
 
 function camera() {
-  const hero = state.player;
-  return {
-    x: clamp(hero.x - canvas.width / 2, 0, Math.max(0, WORLD.w - canvas.width)),
-    y: clamp(hero.y - canvas.height / 2, 0, Math.max(0, WORLD.h - canvas.height)),
-  };
+  return activeCamera ?? composeCamera(state.player, state.objective,
+    { w: canvas.width, h: canvas.height }, WORLD);
 }
 
 /* ---------- HUD ----------------------------------------------------------- */
@@ -502,121 +522,10 @@ function panel(x, y, w, h, radius, fill, stroke, lineWidth = 2) {
   }
 }
 
-function meter(x, y, w, h, fraction, colour, caption) {
-  panel(x, y, w, h, 7, "rgba(255,255,255,.18)");
-  panel(x, y, w * clamp(fraction, 0, 1), h, 7, colour);
-  ctx.fillStyle = "#10203a";
-  ctx.font = "700 11px system-ui, sans-serif";
-  ctx.textAlign = "left";
-  ctx.fillText(caption, x + 8, y + 11);
-}
-
-function wrappedLines(text, x, y, maxWidth, lineHeight) {
-  let line = "";
-  let cursorY = y;
-  for (const word of text.split(" ")) {
-    if (ctx.measureText(line + word).width > maxWidth) {
-      ctx.fillText(line, x, cursorY);
-      line = "";
-      cursorY += lineHeight;
-    }
-    line += word + " ";
-  }
-  ctx.fillText(line, x, cursorY);
-}
-
-function statusPanel(hero) {
-  panel(18, 18, 430, 118, 16, "rgba(13,24,43,.78)", "rgba(255,209,102,.7)");
-  ctx.textAlign = "left";
-  ctx.fillStyle = "#ffd166";
-  ctx.font = "800 25px system-ui, sans-serif";
-  ctx.fillText("✦ Tideglass Reach", 38, 52);
-  ctx.fillStyle = "#eaf2ff";
-  ctx.font = "600 16px system-ui, sans-serif";
-  ctx.fillText(
-    `${biomeAt(hero.x, hero.y).name} · ${state.discovered.size}/${LANDMARKS.length} landmarks`,
-    38,
-    78,
-  );
-  meter(38, 90, 180, 13, hero.hp / hero.maxHp, "#7ee08a", `HP ${Math.round(hero.hp)}`);
-  meter(232, 90, 180, 13, hero.stamina / 100, "#7fd4e8", "Stamina");
-  ctx.fillStyle = "#ffe9b0";
-  ctx.font = "700 16px system-ui, sans-serif";
-  ctx.fillText(`◆ ${state.collected}/24 shards    ● ${hero.coins} coins`, 38, 126);
-}
-
-function questPanel(hero, quest, viewState, relay) {
-  if (!quest && !relay) {
-    panel(canvas.width / 2 - 330, 120, 660, 120, 20, "rgba(13,24,43,.85)", "#ffd166", 3);
-    ctx.textAlign = "center";
-    ctx.fillStyle = "#ffd166";
-    ctx.font = "800 34px system-ui, sans-serif";
-    ctx.fillText("🗼 The lighthouse burns again!", canvas.width / 2, 172);
-    ctx.fillStyle = "#fff";
-    ctx.font = "600 18px system-ui, sans-serif";
-    ctx.fillText(
-      `Free-roam the Reach · ${state.collected}/24 shards · ${hero.coins} coins`,
-      canvas.width / 2,
-      206,
-    );
-    return;
-  }
-
-  const metres = viewState.objective ? Math.round(gap(hero, viewState.objective) / 10) : 0;
-  panel(18, 150, 430, 108, 16, "rgba(13,24,43,.78)", "rgba(127,212,232,.65)");
-  ctx.fillStyle = "#7fd4e8";
-  ctx.font = "800 15px system-ui, sans-serif";
-  ctx.fillText(
-    relay
-      ? `SIDE QUEST · FOG-SIGNAL RELAY ${relay.progress}/3`
-      : `QUEST ${state.questIndex + 1}/${QUESTS.length} · ${quest.title.toUpperCase()}`,
-    38,
-    178,
-  );
-  ctx.fillStyle = "#ffffff";
-  ctx.font = "600 17px system-ui, sans-serif";
-  wrappedLines(relay ? relay.text : quest.text, 38, 203, 392, 21);
-  ctx.fillStyle = "#ffd166";
-  ctx.font = "700 15px system-ui, sans-serif";
-  ctx.fillText(`➤ follow the golden route · ${metres} m`, 38, 248);
-}
-
-function controlsStrip() {
-  panel(
-    18, canvas.height - 58, Math.min(canvas.width - 36, 1040), 42, 12,
-    "rgba(13,24,43,.72)",
-  );
-  ctx.fillStyle = "#dbe9ff";
-  ctx.font = "600 16px system-ui, sans-serif";
-  ctx.textAlign = "left";
-  ctx.fillText(
-    "WASD move | Shift sprint | E interact | Space fight | Z dodge | X pulse | B cargo | G encounters | T windposts | M map | Q quests",
-    36,
-    canvas.height - 31,
-    Math.min(canvas.width - 72, 1004),
-  );
-}
-
-function messageBanner() {
-  if (!state.message || performance.now() >= state.messageUntil + 6000) return;
-  const bannerWidth = Math.min(900, ctx.measureText(state.message).width + 260);
-  panel(
-    canvas.width / 2 - bannerWidth / 2, canvas.height - 128, bannerWidth, 54, 14,
-    "rgba(20,16,8,.82)", "rgba(255,209,102,.8)",
-  );
-  ctx.fillStyle = "#fff3d6";
-  ctx.font = "600 18px system-ui, sans-serif";
-  ctx.textAlign = "center";
-  ctx.fillText(state.message, canvas.width / 2, canvas.height - 94);
-}
-
 function drawHud(t, viewState, relay) {
-  const hero = state.player;
-  statusPanel(hero);
-  questPanel(hero, activeQuest(), viewState, relay);
-  drawMinimap(ctx, canvas.width - 338, 18, 320, 232, viewState, t);
-  controlsStrip();
-  messageBanner();
+  const view = { w: canvas.width, h: canvas.height };
+  const { map } = drawJourneyHud(ctx, view, state, viewState, relay, t);
+  drawMinimap(ctx, map.x, map.y, map.w, map.h, viewState, t);
   if (state.showQuests) drawQuestLog();
   if (state.showMap) drawFullMap(t, viewState);
 }
@@ -779,13 +688,23 @@ function frame(now) {
     }
   }
 
-  const cam = camera();
   const relay = eastRelayRoute(state);
-  const viewState = relay ? { ...state, objective: relay.target } : state;
+  const openingGuide = shotName && shotName !== "opening" ? null : openingGuidance(state);
+  const shownTarget = guidanceTarget(state, openingGuide, relay);
+  const viewState = { ...state, openingGuide, objective: shownTarget };
   const viewport = { w: canvas.width, h: canvas.height };
 
-  drawWorld(ctx, cam, viewport, viewState, now);
-  drawTravelWorld(ctx, cam, viewport, state, now);
+  // The opening courier remains at the real Saltshore start. For the first
+  // panorama, the village-bound framing includes the coast and the shard.
+  activeCamera = composeCamera(state.player, state.questIndex === 0 && !relay
+    ? state.objective : viewState.objective, viewport, WORLD, activeCamera, dt);
+  const cam = activeCamera;
+  const sceneViewport = { w: cam.w, h: cam.h };
+  ctx.save();
+  ctx.scale(cam.scale, cam.scale);
+  drawWorld(ctx, cam, sceneViewport, viewState, now);
+  drawTravelWorld(ctx, cam, sceneViewport, state, now);
+  ctx.restore();
   drawHud(now, viewState, relay);
   if (!shotName && !state.travel.open && !state.travel.flight) {
     drawTradeHud(ctx, viewport, state, tradeSession);

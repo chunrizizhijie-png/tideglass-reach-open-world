@@ -28,7 +28,18 @@ node serve.ts   # then open http://localhost:8080
 Screenshot deep links (same file, query parameters): `?shot=village`,
 `?shot=drive`, `?shot=map`, `?shot=warden` — see `shots.json`. Extra
 poses: `?shot=eastreach`, `?shot=passage`, `?shot=waybill`,
-`?shot=lighthouse`.
+`?shot=lighthouse`, `?shot=opening` (the same fresh-start scene).
+
+## First 30 seconds
+
+Start at Saltshore Harbor. Use WASD, arrow keys, or hold the mouse toward the
+highlighted tideglass shard on the beach to collect it. The goal then returns
+to Lanternwick Village; the golden path and compass guide you toward the next
+waypoint. Approach a person and press E to talk. You can ignore this optional
+opening guide and explore freely; an existing saved journey skips it.
+
+The first view uses the same live world camera as normal gameplay. All art is
+local procedural canvas rendering; no external files or services are needed.
 
 ## How to play
 
