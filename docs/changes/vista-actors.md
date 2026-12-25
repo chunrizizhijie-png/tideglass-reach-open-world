@@ -1,0 +1,9 @@
+# Vista actors
+
+The experimental perspective view uses the same actor state as the map view. The Courier is a faceted 3D figure with a cinnabar hood and cloak, leather packet, boots, sleeve cuffs and lantern staff. His body orientation and step react to real movement. NPCs have their own cloth colors and nearby E prompts. The sail-cart has wheels, spokes, cargo and a cloth sail; the skiff has a three-dimensional wooden hull, ribs, sail and seated traveler. Windpost flights feature the actual sailwing at the simulation's flight height.
+
+All four enemy species are built from world-space geometric faces. Amber/red attack footprints use the original warning zones: stripe length and width, disk radius and hollow inner radius. The hollow ring's center remains open. Existing combat effects, health/telegraph labels and character prompts remain mapped to their live state. Tideglass shards have actual crystal facets and the current real target has a distance label. Trading (F), windposts (T), chimes (E), relay stations (E) and live encounters (G) are represented by real positioned geometry and matching prompts.
+
+These are rendering-only changes; no progress flags, input, gameplay rewards, timers, collision boundaries or checkpoints change. No network access, fonts, external artwork, or generated media. The 3D queue receives live coordinates and projective camera data from the perspective renderer. Use the normal controls to walk, fight, interact, drive and fly.
+
+`node --test tests/vista-actors.test.mjs` verifies genuine finite world-space vertices, actual shard coordinates, no rendering after collection, correct hollow-ring safe center, vehicle/flight geometry and unchanged simulation state. Real Chrome screenshot and interaction verification is performed on the integrated branch.
