@@ -457,7 +457,7 @@ function collectShards(hero) {
     sfx.cue("shard");
     if (firstFind) {
       dismissOpening(state);
-      say("First shard secured! Follow the golden route to Lanternwick Village.", 5);
+      say("First shard secured! Follow the golden route to Lanternwick Village. H: nearby Tideglass Echo.", 5);
     } else {
       say(`Tideglass shard collected (${state.collected} / 24). It hums like a struck bell.`, 4);
     }
