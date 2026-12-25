@@ -34,35 +34,48 @@ function ellipse(ctx,x,y,rx,ry,color) {
 }
 
 function paintSkyMountains(ctx,cam,sky) {
-  const { w,h,horizon,yaw }=cam;
-  // Continuous angular profile, viewed from any orbit. Northern distant
-  // Frostcap ridges are taller; the south is a low, open-ocean silhouette.
-  const layers = [
-    {height:h*.17, top:"#b3c6c0", shade:"#cfcec1",light:.70, salt:5, base:horizon+9},
-    {height:h*.12, top:"#819f9c", shade:"#a9b9ac",light:.45, salt:12, base:horizon+8},
-    {height:h*.067,top:"#698d84",shade:"#9bac97",light:.18,salt:26,base:horizon+7},
+  const {w,h,horizon,yaw}=cam;
+  // Stable angular peaks are real distant scenery along the northern
+  // Frostcap horizon, and occasional offshore islands to the south/east.
+  // Smooth piecewise peak slopes avoid the former vertical slab silhouette.
+  const wrap=a=>Math.atan2(Math.sin(a),Math.cos(a));
+  const angleAt=x=>yaw+Math.atan((x-cam.cx)/cam.focal);
+  const layers=[
+    {peaks:13,shift:.2,height:h*.28,salt:6,color:"#a9c1c3",face:"#d6dbcf",base:horizon+7},
+    {peaks:10,shift:.38,height:h*.18,salt:18,color:"#7caaa9",face:"#a9c4b4",base:horizon+6},
+    {peaks:8,shift:.57,height:h*.10,salt:32,color:"#689388",face:"#90b09e",base:horizon+4},
   ];
-  const angleAt = x=>yaw+Math.atan((x-cam.cx)/cam.focal);
-  for (const layer of layers) {
-    const peaks=[];
-    const dx=Math.max(28,w/22);
-    for(let sx=-dx;sx<=w+dx;sx+=dx){
-      const a=angleAt(sx);
-      // In world y-down coordinates, north = negative Y.
-      const north=.12+.88*(1-Math.sin(a))*.5;
-      const ridge=.39+Math.abs(Math.sin(a*4.4+layer.salt))*.26
-        + Math.abs(Math.sin(a*12.1+layer.salt*.4))*.23;
-      const y=layer.base-layer.height*north*ridge;
-      peaks.push([sx,y]);
+  function ridge(a,layer){
+    let value=0;
+    for(let i=0;i<layer.peaks;i++){
+      const angle=-Math.PI+i*TAU/layer.peaks+layer.shift+(hash(i,layer.salt)-.5)*.19;
+      const north=(1-Math.sin(angle))*.5;
+      // South/east islands are sparse, not a wall across the ocean.
+      const amp=(.48+hash(i,layer.salt,7)*.52)*(.18+.82*north*north);
+      const width=.20+hash(i,layer.salt,16)*.37;
+      const d=wrap(a-angle);
+      const rise=Math.max(0,1-Math.abs(d)/(width*(d<0?1:.74)));
+      value=Math.max(value,amp*rise);
     }
-    ctx.save();ctx.globalAlpha=1-.45*sky.night;
-    fill(ctx,[[peaks[0][0],layer.base],...peaks,[peaks.at(-1)[0],layer.base]],layer.top);
-    for(let i=1;i<peaks.length-1;i++){
-      if(i%2)continue;
-      const [x,y]=peaks[i], [nx,ny]=peaks[i+1];
-      fill(ctx,[[x,y],[nx,ny],[nx-5,layer.base],[x+dx*.28,layer.base]],layer.shade);
-      if (layer.light>.5 && y < horizon-h*.055 && Math.sin(angleAt(x))<.1) {
-        fill(ctx,[[x,y],[x+dx*.29,y+(ny-y)*.33],[x+dx*.42,y+layer.height*.12]],"#e3e0cfb3");
+    return layer.base-layer.height*value;
+  }
+  for(const layer of layers){
+    const points=[];
+    const step=Math.max(9,w/120);
+    for(let sx=-step;sx<w+step;sx+=step)points.push([sx,ridge(angleAt(sx),layer)]);
+    points.push([w+step,ridge(angleAt(w+step),layer)]);
+    ctx.save();ctx.globalAlpha=1-.44*sky.night;
+    fill(ctx,[[points[0][0],layer.base],...points,[points.at(-1)[0],layer.base]],layer.color);
+    for(let i=2;i<points.length-2;i++){
+      const [x,y]=points[i];
+      if(y>points[i-1][1]||y>points[i+1][1]||y>layer.base-layer.height*.14)continue;
+      const left=points[Math.max(0,i-5)],right=points[Math.min(points.length-1,i+5)];
+      const toeX=x+(right[0]-x)*.74;
+      const toeY=Math.min(layer.base, y+(layer.base-y)*.86);
+      fill(ctx,[[x,y],right,[toeX,toeY]],layer.face);
+      if(layer.salt===6&&y<layer.base-layer.height*.48){
+        fill(ctx,[[x,y],left,[x-5,y+16],[x+9,y+20],right],
+          "#e3e3d7a1");
       }
     }
     ctx.restore();
@@ -73,24 +86,26 @@ export function drawVistaSky(ctx,cam,state,t) {
   const sky=skyAt(state.dayPhase);
   const {w,h,horizon}=cam;
   const day=ctx.createLinearGradient(0,0,0,horizon+45);
-  day.addColorStop(0,"#5195af");day.addColorStop(.48,"#91c2c8");day.addColorStop(1,"#f6d8a6");
+  day.addColorStop(0,"#448da9");day.addColorStop(.42,"#7fbdca");day.addColorStop(1,"#ffe1ac");
   ctx.fillStyle=day;ctx.fillRect(0,0,w,horizon+50);
   // A warm directional sun: azimuth remains stable as the camera orbits.
   const sunPhase=state.dayPhase;
   const sunX=w*.74+Math.sin(cam.yaw-.6)*w*.29;
-  const sunY=horizon*.40+Math.abs(Math.cos(sunPhase*TAU))*h*.06;
+  const sunY=horizon*.30+Math.abs(Math.cos(sunPhase*TAU))*h*.09;
   const halo=ctx.createRadialGradient(sunX,sunY,4,sunX,sunY,h*.18);
   halo.addColorStop(0,"rgba(255,237,180,.65)");halo.addColorStop(1,"rgba(255,237,180,0)");
   ctx.fillStyle=halo;ctx.fillRect(sunX-h*.18,sunY-h*.18,h*.36,h*.36);
-  ellipse(ctx,sunX,sunY,h*.028,h*.028,"#fff3cf");
+  ellipse(ctx,sunX,sunY,h*.032,h*.032,"#fff1c0");
   // Softly lit procedural coastal clouds in angular bands, not screen noise.
   for(let i=0;i<8;i++){
     const fraction=((i*.183+cam.yaw/TAU*.6+t*.000003)%1+1)%1;
     const x=fraction*w, y=(.16+hash(i,4)*.43)*horizon;
     const r=w*(.045+hash(i,5)*.045);
-    ellipse(ctx,x+5,y+4,r*.95,r*.17,"#cfdbd4a0");
-    ellipse(ctx,x-r*.31,y-3,r*.55,r*.18,"#f3ebd7bb");
-    ellipse(ctx,x+r*.18,y-6,r*.51,r*.22,"#f9ebd3b8");
+    fill(ctx,[[x-r,y+3],[x-r*.57,y-7],[x-r*.37,y-r*.16],[x+r*.02,y-r*.19],
+      [x+r*.28,y-r*.08],[x+r*.56,y-r*.065],[x+r*.90,y+4],[x+r*.49,y+9],
+      [x-r*.48,y+8]],"#dce8dcad");
+    fill(ctx,[[x-r*.57,y-7],[x-r*.37,y-r*.16],[x+r*.02,y-r*.19],[x+r*.28,y-r*.08],
+      [x+r*.56,y-r*.065],[x+r*.20,y+1],[x-r*.40,y+2]],"#ffefd1bf");
   }
   if(sky.night>.015){
     ctx.fillStyle="rgba(27,45,84," + (sky.night*.73) + ")";
@@ -225,14 +240,15 @@ export function drawVistaLandscape(ctx,cam,state,t) {
   // local projective derivative. Clipping occurs in screen coordinates.
   const top=Math.max(0,Math.ceil(horizon+2));
   for(let row=top;row<h;){
-    const band=row-horizon < 110?2:4;
+    const band=row-horizon < 124?1:2;
     const mid=row+band*.5;
     const p=cam.unprojectGround(w*.5,mid);
     const q=cam.unprojectGround(w,mid);
-    const next=cam.unprojectGround(w*.5,mid+band);
-    if(p&&q&&next){
+    const prev=cam.unprojectGround(w*.5,mid-.5);
+    const next=cam.unprojectGround(w*.5,mid+.5);
+    if(p&&q&&next&&prev){
       const ux=(q.x-p.x)/(w*.5),uy=(q.y-p.y)/(w*.5);
-      const vx=(next.x-p.x)/band,vy=(next.y-p.y)/band;
+      const vx=next.x-prev.x,vy=next.y-prev.y;
       const det=ux*vy-uy*vx;
       if(Number.isFinite(det)&&Math.abs(det)>.0000001){
         const a=vy/det,b=-uy/det,c=-vx/det,d=ux/det;
@@ -248,14 +264,14 @@ export function drawVistaLandscape(ctx,cam,state,t) {
   // Aerial perspective recedes into the skyline, hiding distant sampling
   // artifacts and tying the world to the layered mountain panorama.
   const haze=ctx.createLinearGradient(0,horizon,0,horizon+Math.max(100,(h-horizon)*.48));
-  haze.addColorStop(0,"#a9c6b3dc");haze.addColorStop(.26,"#a9c6b35c");haze.addColorStop(1,"#a9c6b300");
+  haze.addColorStop(0,"#bdcebbdc");haze.addColorStop(.26,"#e4dcb357");haze.addColorStop(1,"#a9c6b300");
   ctx.fillStyle=haze;ctx.fillRect(0,horizon+2,w,h-horizon);
   const sky=skyAt(state.dayPhase);
   if(sky.night>.005){
     ctx.fillStyle="rgba(27,42,72,"+(sky.night*.39)+")";
     ctx.fillRect(0,horizon,w,h-horizon);
   } else {
-    ctx.fillStyle="rgba(255,213,148,"+(.045+sky.gold*.07)+")";
+    ctx.fillStyle="rgba(255,213,148,"+(.060+sky.gold*.11)+")";
     ctx.fillRect(0,horizon,w,h-horizon);
   }
 }

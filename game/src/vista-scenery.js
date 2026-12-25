@@ -32,6 +32,25 @@ function visible(cam,x,y,r=50,h=100,far=2200){
     &&sy+sway+h*cam.focal/Math.max(50,p.z)>-20
     &&sy-sway-h*cam.focal/Math.max(50,p.z)<cam.h+20;
 }
+// Third-person cutaway, derived from the live camera-to-courier ray.
+// Objects are never moved or deleted from simulation. A near overlapping
+// roof/tree becomes a cutaway only while it would occlude the avatar.
+function blocksCourier(cam,hero,x,y,r,h){
+  const vx=hero.x-cam.x,vy=hero.y-cam.y,len2=vx*vx+vy*vy;
+  if(len2<1)return false;
+  const along=((x-cam.x)*vx+(y-cam.y)*vy)/len2;
+  const distToRay=Math.hypot(x-cam.x-along*vx,y-cam.y-along*vy);
+  if(Math.hypot(x-hero.x,y-hero.y)<r*.85+9)return true;
+  if(Math.hypot(x-cam.x,y-cam.y)<r+53)return true;
+  const rayZ=cam.z+(28-cam.z)*along;
+  if(along>-.15&&along<1.04&&distToRay<r+22&&h>rayZ-38)return true;
+  const avatar=cam.project(hero.x,hero.y,25);
+  const p=cam.project(x,y,h*.52);
+  if(!avatar||!p||p.depth>=avatar.depth-12)return false;
+  const sx=cam.focal*(r+14)/Math.max(cam.near,p.depth);
+  const sy=cam.focal*(h*.6+8)/Math.max(cam.near,p.depth);
+  return Math.abs(p.x-avatar.x)<sx+30&&Math.abs(p.y-avatar.y)<sy+53;
+}
 function distance(cam,x,y){return Math.hypot(x-cam.x,y-cam.y);}
 function cylinder(scene,x,y,z,r,h,color,sides=8,topR=r,cap=true){
   const tops=[],bottom=[];
@@ -441,9 +460,11 @@ export function queueVistaScenery(scene,cam,state,t){
   // Cull both by camera frustum and depth. Preserve near detail while
   // limiting the visible distant forest to representative low-LOD trees.
   HOUSES.forEach(([x,y,roof],i)=>{
-    if(visible(cam,x,y,95,105))cottage(scene,cam,x,y,roof,i);
+    if(visible(cam,x,y,95,105)&&!blocksCourier(cam,hero,x,y,49,86))cottage(scene,cam,x,y,roof,i);
   });
-  const grove=TREES.filter(([x,y])=>visible(cam,x,y,52,150,1800)&&clearScenicSpace(x,y,17))
+  const grove=TREES.filter(([x,y,seed])=>visible(cam,x,y,52,150,1800)&&clearScenicSpace(x,y,17)
+      &&!blocksCourier(cam,hero,x,y,23+seed*18,82+seed*55)
+      &&!(state.openingGuide&&state.objective&&Math.hypot(x-state.objective.x,y-state.objective.y)<52))
     .sort((a,b)=>distance(cam,a[0],a[1])-distance(cam,b[0],b[1])).slice(0,52);
   grove.forEach(([x,y,seed])=>tree(scene,cam,x,y,seed));
   const stones=ROCKS.filter(([x,y])=>visible(cam,x,y,30,25,1450)&&clearScenicSpace(x,y,9))
@@ -454,8 +475,8 @@ export function queueVistaScenery(scene,cam,state,t){
   for(const place of LANDMARKS){
     const {x,y,kind}=place;
     if(!visible(cam,x,y,kind==="harbor"?220:135,225))continue;
-    if(kind==="harbor")ferryHarbor(scene,cam,x,y,t);
-    else if(kind==="village"){stoneFountain(scene,x,y);scene.label(place.name,x,y,105);}
+    if(kind==="harbor"){if(!blocksCourier(cam,hero,x,y,68,108))ferryHarbor(scene,cam,x,y,t);}
+    else if(kind==="village"){if(!blocksCourier(cam,hero,x,y,45,89))stoneFountain(scene,x,y);scene.label(place.name,x,y,105);}
     else if(kind==="lighthouse")lighthouse(scene,cam,x,y,state,t);
     else if(kind==="tower")bellTower(scene,cam,x,y);
     else if(kind==="windmill")windmill(scene,x,y,t);
