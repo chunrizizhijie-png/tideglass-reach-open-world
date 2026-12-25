@@ -1,7 +1,8 @@
 // A short, optional opening route to an actual world collectible. This is
 // session guidance, not a new quest or reward: the eight story quests and
 // 24 shard IDs are unchanged, so existing checkpoints still restore exactly.
-const HARBOR_START = { x: 430, y: 2020 };
+// Open sand east of the harbor cottages and north of the beach path.
+export const HARBOR_START = { x: 600, y: 2140 };
 const INTRO_RADIUS = 620;
 export const FIRST_SHARD_ID = 21;
 

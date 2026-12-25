@@ -35,7 +35,7 @@ import {
 } from "./encounters.js";
 import { drawEncounterHud } from "./encounter-art.js";
 import {
-  newOpening, dismissOpening, advanceOpening, openingGuidance, guidanceTarget,
+  HARBOR_START, newOpening, dismissOpening, advanceOpening, openingGuidance, guidanceTarget,
 } from "./onboarding.js";
 import { drawJourneyHud } from "./journey-hud.js";
 
@@ -55,7 +55,7 @@ export function makeState() {
   const enemyRng = seededRandom("reach-enemies");
   return {
     player: {
-      x: 430, y: 2020, vx: 0, vy: 0,
+      ...HARBOR_START, vx: 0, vy: 0,
       hp: 100, maxHp: 100, stamina: 100, coins: 0,
       facing: 1, inVehicle: false, inBoat: false,
     },

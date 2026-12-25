@@ -5,13 +5,13 @@ import { newTravel } from "../game/src/travel-motion.js";
 import { travelInput } from "../game/src/travel.js";
 import { CHECKPOINT_KEY, snapshot } from "../game/src/travel-checkpoint.js";
 import {
-  FIRST_SHARD_ID, newOpening, dismissOpening, advanceOpening,
+  HARBOR_START, FIRST_SHARD_ID, newOpening, dismissOpening, advanceOpening,
   openingGuidance, guidanceTarget,
 } from "../game/src/onboarding.js";
 
 const village = LANDMARKS.find((place) => place.id === "village");
 const state = () => ({
-  player: { x: 430, y: 2020, hp: 100, maxHp: 100, stamina: 100, coins: 0, facing: 1, inBoat: false, inVehicle: false },
+  player: { ...HARBOR_START, hp: 100, maxHp: 100, stamina: 100, coins: 0, facing: 1, inBoat: false, inVehicle: false },
   cart: { x: 2820, y: 1740, angle: 0 },
   boat: { x: 620, y: 2340, angle: 0 },
   questIndex: 0,
@@ -57,10 +57,10 @@ test("the opening route hands off to Lanternwick after a real collection, or can
   assert.equal(found.player.coins, 0, "tutorial doesn't mint a duplicate reward");
 
   const skipped = state();
-  skipped.player.x = 1100;
+  skipped.player.x = HARBOR_START.x + 700;
   advanceOpening(skipped);
   assert.equal(openingGuidance(skipped), null);
-  skipped.player.x = 430;
+  skipped.player.x = HARBOR_START.x;
   advanceOpening(skipped);
   assert.equal(openingGuidance(skipped), null, "does not reappear after leaving the harbor");
 
