@@ -11,6 +11,10 @@ import {
 import { EAST_ROADS, LOCK_SPAN } from "./eastreach.js";
 import { clearScenicSpace } from "./scenic-art.js";
 import { skyAt } from "./atmosphere.js";
+import {
+  queueCottageFacade, queueGalleryCraft, queueHarborRoofCraft,
+  queueWharfCraft, queueCourtCraft,
+} from "./vista-craft.js";
 
 const FULL_TURN = Math.PI * 2;
 const ALL_ROADS = [ROAD, ROAD_NORTH, ROAD_WEST, ...EAST_ROADS];
@@ -195,13 +199,13 @@ function castShadow(scene, x, y, radius, depth = radius * 0.73, height = 24) {
 
 // Walls, sill and pitched roof shared by cottages and the gauge house.
 // Returns the footprint corners and roof heights for detailing on top.
-function houseShell(scene, x, y, z, width, depth, height, roofColor) {
+function houseShell(scene, x, y, z, width, depth, height, roofColor, wallColor="#e7cca4") {
   const left = x - width / 2;
   const right = x + width / 2;
   const near = y - depth / 2;
   const far = y + depth / 2;
 
-  scene.box(x, y, z, width, depth, height, faceTones("#e7cca4"));
+  scene.box(x, y, z, width, depth, height, faceTones(wallColor));
   scene.box(x, y, z, width + 2, depth + 2, 4, faceTones("#8b8873"));
 
   const eave = z + height;
@@ -212,81 +216,46 @@ function houseShell(scene, x, y, z, width, depth, height, roofColor) {
               [right + lip, y, ridge], [left - lip, y, ridge]], roof.north);
   scene.poly([[left - lip, y, ridge], [right + lip, y, ridge],
               [right + lip, far + lip, eave], [left - lip, far + lip, eave]], roof.south);
-  scene.poly([[left - lip, near - lip, eave], [left - lip, far + lip, eave],
-              [left - lip, y, ridge]], roof.west);
-  scene.poly([[right + lip, far + lip, eave], [right + lip, near - lip, eave],
-              [right + lip, y, ridge]], roof.east);
+  scene.poly([[left, near, eave], [left, far, eave],
+              [left, y, ridge]], tone(wallColor,1.04));
+  scene.poly([[right, far, eave], [right, near, eave],
+              [right, y, ridge]], tone(wallColor,.84));
+  for(const side of [-1,1]){
+    const gx=x+side*(width/2+lip);
+    scene.line([[gx,near-lip,eave],[gx,y,ridge],[gx,far+lip,eave]],tone(roofColor,.66),2.1);
+  }
   scene.line([[left - lip, y, ridge + 0.5], [right + lip, y, ridge + 0.5]],
              tone(roofColor, 0.67), 1.3);
   return { left, right, near, far, eave, ridge };
 }
 
-// One framed window with warm glass and cross mullions, standing just
-// proud of the wall it sits on. `side` picks which facade it faces.
-function glazedWindow(scene, x, y, z, width, height, side) {
-  const facing = side === -1 ? -1 : 1;
-  const frameY = y + facing * 0.5;
-  const glassY = y + facing * 0.7;
-  const barY = y + facing * 0.9;
-  scene.poly([[x - width / 2, frameY, z], [x + width / 2, frameY, z],
-              [x + width / 2, frameY, z + height],
-              [x - width / 2, frameY, z + height]], "#5d5746");
-  scene.poly([[x - width * 0.37, glassY, z + 2], [x + width * 0.37, glassY, z + 2],
-              [x + width * 0.37, glassY, z + height - 2],
-              [x - width * 0.37, glassY, z + height - 2]], "#f6dc96");
-  scene.line([[x, barY, z + 1], [x, barY, z + height - 1]], "#7b7159", 1.1);
-  scene.line([[x - width * 0.4, barY, z + height * 0.53],
-              [x + width * 0.4, barY, z + height * 0.53]], "#7b7159", 1.1);
-}
-
-// A village cottage. Detail is distance-gated: shell and shadow always,
-// windows/doors/chimney within range, tile courses and the rain barrel
-// only up close.
+// Each settlement keeps its coastal craft language but has its own roof
+// and wall colours. Existing building footprints, map coordinates and
+// landmark interaction exactly match the authored world.
 function drawCottage(scene, cam, x, y, roofColor, index) {
   const dist = camDist(cam, x, y);
   const width = 73 + (index % 3) * 6;
   const depth = 56 + (index % 2) * 5;
-
+  const biome = biomeAt(x,y).id;
+  const walls = biome==="shore" ? ["#dfd4b2","#b4cabc","#d6c2a2"]
+    : biome==="dunes" || biome==="kilnland" ? ["#cc9e79","#dfbc8b","#b9926d"]
+    : biome==="snow" ? ["#bbcec8","#d9dac1","#a5bcb8"]
+    : ["#e4cca5","#e9dbb6","#c9c8a6"];
   castShadow(scene, x, y, width * 0.67, depth * 0.67, 44);
-  const shell = houseShell(scene, x, y, 2, width, depth, 46, roofColor);
+  const shell = houseShell(scene, x, y, 2, width, depth, 46, roofColor,walls[index%3]);
   if (dist > 1350) return;
 
-  for (const side of [-1, 1]) {
-    const wallY = side < 0 ? shell.near : shell.far;
-    for (const offset of [-width * 0.28, width * 0.28]) {
-      glazedWindow(scene, x + offset, wallY, 20, 13, 14, side);
-    }
-    const doorY = wallY + side;
-    scene.poly([[x - 7, doorY, 5], [x + 7, doorY, 5],
-                [x + 7, doorY, 30], [x - 7, doorY, 30]], "#76543c");
-    const innerY = doorY + side * 0.4;
-    scene.poly([[x - 5, innerY, 6], [x + 5, innerY, 6],
-                [x + 5, innerY, 28], [x - 5, innerY, 28]], "#ac7950");
-    scene.box(x, wallY + side * 7, 0, 19, 12, 4, faceTones("#a6aa93"));
-  }
-
+  queueCottageFacade(scene,cam,x,y,width,depth,shell,roofColor,dist);
+  const side=cam.y<y?-1:1, wallY=y+side*depth/2;
+  scene.box(x, wallY + side * 7, 0, 19, 12, 4, faceTones("#a6aa93"));
   scene.box(x + width * 0.22, y - depth * 0.24, shell.eave + 6, 10, 10, 27,
             faceTones("#9c624e"));
   scene.box(x + width * 0.22, y - depth * 0.24, shell.eave + 33, 13, 13, 4,
             faceTones("#706053"));
 
   if (dist < 650) {
-    for (const sign of [-1, 1]) {
-      for (let i = 1; i < 4; i++) {
-        const u = i / 4;
-        const courseY = y + sign * (depth / 2 + 5) * u;
-        const courseZ = shell.ridge - (shell.ridge - shell.eave) * u + 0.3;
-        scene.line([[shell.left - 4, courseY, courseZ],
-                    [shell.right + 4, courseY, courseZ]], tone(roofColor, 0.77), 1);
-      }
-    }
-    for (const postX of [shell.left + 3, shell.right - 3]) {
-      for (const postY of [shell.near - 0.7, shell.far + 0.7]) {
-        scene.line([[postX, postY, 6], [postX, postY, shell.eave]], "#88684c", 1.6);
-      }
-    }
     const barrelX = x + width * 0.38;
-    const barrelY = shell.far + 9;
+    const barrelY = wallY + side*9;
     drum(scene, barrelX, barrelY, 0, 7, 13, "#a57b4c", 6, 6);
     drum(scene, barrelX, barrelY, 3, 7.3, 2, "#555c55", 6, 7.3, false);
     drum(scene, barrelX, barrelY, 10, 7, 2, "#555c55", 6, 7, false);
@@ -302,12 +271,13 @@ function leafyCrown(scene, x, y, z, radius, height, color, sides = 7) {
   for (let i = 0; i < sides; i++) {
     const angle = i * FULL_TURN / sides;
     const jitter = 0.85 + scatter(i, Math.floor(x), Math.floor(y)) * 0.23;
-    skirt.push([x + Math.cos(angle) * radius * 0.52,
-                y + Math.sin(angle) * radius * 0.52, z]);
-    shoulder.push([x + Math.cos(angle) * radius * jitter,
-                   y + Math.sin(angle) * radius * jitter, z + height * 0.44]);
-    cap.push([x + Math.cos(angle + 0.12) * radius * 0.48,
-              y + Math.sin(angle + 0.12) * radius * 0.48, z + height * 0.86]);
+    const lean=(scatter(Math.floor(x),Math.floor(y),5)-.5)*radius*.48;
+    skirt.push([x + Math.cos(angle) * radius * 0.48*jitter,
+                y + Math.sin(angle) * radius * 0.52, z + (i%2?height*.08:0)]);
+    shoulder.push([x + lean*.3 + Math.cos(angle) * radius * jitter,
+                   y + Math.sin(angle) * radius * jitter, z + height * (.39+.1*scatter(i,6))]);
+    cap.push([x + lean + Math.cos(angle + 0.12) * radius * 0.34,
+              y + Math.sin(angle + 0.12) * radius * 0.34, z + height * (.82+.12*scatter(i,3))]);
   }
   for (let i = 0; i < sides; i++) {
     const next = (i + 1) % sides;
@@ -320,58 +290,90 @@ function leafyCrown(scene, x, y, z, radius, height, color, sides = 7) {
   scene.poly(cap, tone(color, 1.18, 6));
 }
 
-// One tree, shaped by its biome: palm on the dunes, broadleaf near the
-// water and in some meadows, tiered conifer elsewhere (pale in snow).
+// Near roads and landmarks, the same seeded tree locations are expressed
+// as low coastal shrubs instead of tall screens across the quest route.
+// This is a fixed spatial rule, never an angle-dependent deletion.
+export function vistaTreeScale(x,y,seed){
+  // The court is an open arena around the authored ruins and Warden's
+  // home. A tree near their combat approach is represented as brush.
+  const ruins=LANDMARKS.find(site=>site.kind==="ruins");
+  if(Math.hypot(x-ruins.x,y-(ruins.y+82))<180)return .30 + seed*.10;
+  if(!clearScenicSpace(x,y,43))return .53 + seed*.12;
+  if(!clearScenicSpace(x,y,72))return .78 + seed*.06;
+  return 1;
+}
+
+// Tiered evergreen, with an irregular needle skirt and a lifted shoulder.
+// Asymmetric edges, three colours per skirt and lean avoid repeated cones.
+function firTier(scene,x,y,z,r,h,color,seed,sides=6){
+  const lower=[],upper=[];
+  const lean=(seed-.5)*r*.4;
+  for(let i=0;i<sides;i++){
+    const a=seed*2+i*FULL_TURN/sides;
+    const j=.83+scatter(i,Math.floor(x),Math.floor(y))*.23;
+    lower.push([x+Math.cos(a)*r*j,y+Math.sin(a)*r*j,z-(i%2)*h*.065]);
+    upper.push([x+lean*.3+Math.cos(a+.12)*r*.43,y+Math.sin(a+.12)*r*.43,z+h*.48]);
+  }
+  const tip=[x+lean,y-r*.13,z+h];
+  for(let i=0;i<sides;i++){
+    const j=(i+1)%sides,light=.85+.17*Math.cos((i+.5)*FULL_TURN/sides+2.35);
+    scene.poly([lower[i],lower[j],upper[j],upper[i]],tone(color,light*.87));
+    scene.poly([upper[i],upper[j],tip],tone(color,light,5));
+  }
+}
+
 function drawTree(scene, cam, x, y, seed) {
   const dist = camDist(cam, x, y);
   const biome = biomeAt(x, y).id;
-  const height = 82 + seed * 55;
-  const radius = 20 + seed * 16;
+  const scale=vistaTreeScale(x,y,seed);
+  const height = (74 + seed * 48)*scale;
+  const radius = (18 + seed * 12)*Math.min(1,scale+.13);
+  const broadleaf = biome === "shore" || biome === "estuary" || biome === "marsh"
+    || (biome === "meadow" && seed < 0.7);
 
-  castShadow(scene, x, y, radius * 1.25, radius * 0.82, height);
+  castShadow(scene, x, y, radius * 1.10, radius * 0.82, height);
   if (dist < 850) {
-    scene.box(x, y, 0, 6 + seed * 3, 7 + seed * 3, height * 0.44,
-              faceTones("#866947"));
+    drum(scene,x,y,0,3.4+seed*1.4,height*(broadleaf?.58:.4),"#8d7556",5,2.2);
   } else {
-    scene.box(x, y, 0, 5, 5, height * 0.34, "#766349");
+    scene.box(x, y, 0, 5, 5, height * 0.42, "#806d50");
   }
 
-  const broadleaf = biome === "shore" || biome === "estuary" || biome === "marsh"
-    || (biome === "meadow" && seed < 0.66);
-
   if (biome === "dunes") {
-    const stemTop = height * 0.63;
+    const stemTop = height * 0.71;
     scene.box(x + 2, y, 0, 5, 5, stemTop, faceTones("#9c7650"));
-    for (let i = 0; i < 6; i++) {
-      const angle = FULL_TURN * i / 6;
+    for (let i = 0; i < 7; i++) {
+      const angle = FULL_TURN * i / 7 + seed;
       scene.poly([
         [x, y, stemTop],
-        [x + Math.cos(angle - 0.36) * radius * 0.6,
-         y + Math.sin(angle - 0.36) * radius * 0.6, stemTop - 3],
-        [x + Math.cos(angle) * radius * 1.5,
-         y + Math.sin(angle) * radius * 1.5, stemTop - 12],
-        [x + Math.cos(angle + 0.36) * radius * 0.6,
-         y + Math.sin(angle + 0.36) * radius * 0.6, stemTop + 3],
+        [x + Math.cos(angle - 0.35) * radius * 0.67,
+         y + Math.sin(angle - 0.35) * radius * 0.67, stemTop + 5],
+        [x + Math.cos(angle) * radius * 1.43,
+         y + Math.sin(angle) * radius * 1.43, stemTop - 14],
+        [x + Math.cos(angle + 0.34) * radius * 0.67,
+         y + Math.sin(angle + 0.34) * radius * 0.67, stemTop - 1],
       ], i % 2 ? "#4d8868" : "#80a674");
     }
   } else if (broadleaf) {
-    const leafColor = biome === "shore" ? "#487d65"
-      : biome === "marsh" ? "#5b8864" : "#618c4e";
-    leafyCrown(scene, x, y, height * 0.23, radius * 1.05, height * 0.59,
-               leafColor, dist < 750 ? 6 : 4);
-    if (dist < 480) {
-      leafyCrown(scene, x - radius * 0.39, y - radius * 0.19, height * 0.39,
-                 radius * 0.66, height * 0.44, tone(leafColor, 1.14), 5);
+    const leafColor = biome === "shore" ? (seed>.55?"#5a8172":"#648d6c")
+      : biome === "marsh" ? (seed>.5?"#658a67":"#547e69")
+      : seed<.34?"#6f9458":"#4e8868";
+    const lean=(seed-.5)*radius;
+    leafyCrown(scene, x+lean*.3, y, height * 0.44, radius*.87, height * 0.52,
+               leafColor, dist < 780 ? 6 : 4);
+    if (dist < 840) {
+      leafyCrown(scene, x - radius * 0.43, y - radius * 0.18, height * 0.49,
+                 radius * 0.61, height * 0.37, tone(leafColor, 1.16), 5);
+      if(dist<460)leafyCrown(scene,x+radius*.38,y+radius*.13,height*.57,
+                 radius*.49,height*.36,tone(leafColor,.91),5);
     }
   } else {
-    const palette = biome === "snow"
-      ? ["#bfd2c7", "#91b2ad", "#668e91", "#93b7b6", "#dce7d4", "#b6cfc7"]
-      : ["#608966", "#426e59", "#315d52", "#3b7459", "#76a16c", "#92b37a"];
-    const tiers = dist < 540 ? 3 : dist < 1100 ? 2 : 1;
+    const color = biome === "snow" ? "#aac3c0" :
+      seed>.62?"#668868":seed>.29?"#3e765d":"#527e6c";
+    const tiers = dist < 700 ? 3 : 2;
     for (let i = 0; i < tiers; i++) {
       const f = i / tiers;
-      scene.cone(x, y, height * (0.18 + f * 0.36), radius * (1 - f * 0.55),
-                 height * (0.70 - f * 0.23), palette, dist < 800 ? 6 : 4);
+      firTier(scene,x+(seed-.5)*radius*f*.8,y,height*(.24+f*.38),
+        radius*(1-f*.52),height*(.56-f*.14),color,seed,dist<900?6:4);
     }
   }
 }
@@ -447,12 +449,15 @@ function drawLighthouse(scene, cam, x, y, state, t) {
     scene.box(x, y + 63 - i * 9, 0, 28, 11, 3 + i * 3, faceTones("#bdbda0"));
   }
 
+  // The wide front stair terminates at the keeper's arched doorway.
+  scene.poly([[x-6,y+24.5,24],[x+6,y+24.5,24],[x+6,y+24.5,42],
+    [x,y+24.5,48],[x-6,y+24.5,42]],"#405b5a","#b5ae8e");
   let bandZ = 24;
   let bandRadius = 24;
   for (let band = 0; band < 5; band++) {
     const nextRadius = bandRadius - 2.0;
     drum(scene, x, y, bandZ, bandRadius, 29,
-         band % 2 ? "#b85f49" : "#e6dbc3", 8, nextRadius, false);
+         band % 2 ? "#a64e40" : "#eee0c5", 8, nextRadius, false);
     bandZ += 29;
     bandRadius = nextRadius;
     if (camDist(cam, x, y) < 650 && band > 0) {
@@ -481,6 +486,7 @@ function drawLighthouse(scene, cam, x, y, state, t) {
     scene.box(x + Math.cos(angle) * 18, y + Math.sin(angle) * 18, bandZ,
               2.5, 2.5, 20, faceTones("#51655f"));
   }
+  queueGalleryCraft(scene,x,y,bandZ,camDist(cam,x,y),t,state.lit);
   drum(scene, x, y, bandZ + 20, 21, 3, "#5e6b64", 8);
   scene.cone(x, y, bandZ + 23, 24, 23,
              ["#c66a50", "#a25043", "#88483e", "#a95846",
@@ -539,6 +545,7 @@ function drawHarbor(scene, cam, x, y, t, hero) {
     scene.poly([[x - 50, y, roofZ + 20], [x + 50, y, roofZ + 20],
                 [x + 58, y + 18, roofZ], [x - 58, y + 18, roofZ]], "#4e8277");
     drum(scene, x, y, 49, 10, 17, "#dbad59", 8, 6);
+    queueHarborRoofCraft(scene,x,y,roofZ,camDist(cam,x,y),t);
   }
 
   for (let plankY = 2185; plankY < SEA.y + 90; plankY += 13) {
@@ -551,10 +558,15 @@ function drawHarbor(scene, cam, x, y, t, hero) {
     }
   }
 
+  queueWharfCraft(scene,x,SEA.y,camDist(cam,x,y));
   for (let j = 0; j < 6; j++) {
     const crateX = x - 80 + (j % 3) * 17;
     const crateY = y + 31 + Math.floor(j / 3) * 17;
     scene.box(crateX, crateY, 0, 15, 15, 15, faceTones("#b48a55"));
+    if(camDist(cam,crateX,crateY)<650){
+      scene.box(crateX,crateY,12,15.6,15.6,1.6,faceTones("#78684a"));
+      scene.box(crateX,crateY,0,15.6,15.6,1.8,faceTones("#78684a"));
+    }
   }
 
   const boats = [[x - 92, SEA.y + 30, "#aa7251"], [x + 94, SEA.y + 58, "#558f89"]];
@@ -609,9 +621,16 @@ function stoneBlock(scene, x, y, z, w, d, h, color) {
 
 // Broken court: standing pillars, a segmented arch over a genuinely
 // open centre, a crystal on a plinth and scattered fallen blocks.
-function drawRuins(scene, x, y) {
+function drawRuins(scene, cam, x, y) {
   castShadow(scene, x, y, 126, 70, 95);
   scene.box(x, y, 0, 180, 110, 6, faceTones("#b3b7a2"));
+
+  // Stepped forecourt recedes toward the main colonnade. The front
+  // apron is decorative and low, leaving the combat telegraph readable.
+  for (const dx of [-72,72]) {
+    scene.box(x+dx,y+15,0,33,52,5,faceTones("#859f91"));
+    scene.box(x+dx,y+37,5,31,12,5,faceTones("#b6c2ad"));
+  }
 
   for (const dx of [-72, -48, 48, 72]) {
     const broken = dx === -72;
@@ -648,6 +667,7 @@ function drawRuins(scene, x, y) {
                                        [-106, -8, 18], [98, -26, 15]]) {
     scene.box(x + dx, y + dy, 0, 24, 18, blockHeight, faceTones("#93a493"));
   }
+  queueCourtCraft(scene,x,y,camDist(cam,x,y));
   scene.label("Sunken Court Ruins", x, y, 116);
 }
 
@@ -813,10 +833,17 @@ for (const road of ALL_ROADS) {
   }
 }
 
-function drawLamp(scene, x, y) {
-  scene.box(x, y, 0, 3.5, 3.5, 24, faceTones("#726049"));
-  scene.box(x, y, 24, 7, 7, 8, faceTones("#e6bb73"));
-  scene.cone(x, y, 32, 6, 5, ["#4e6a60", "#6a8979", "#3e625b", "#86a890"], 4);
+function drawLamp(scene, x, y, dist) {
+  scene.box(x, y, 0, 5.5, 5.5, 3, faceTones("#919887"));
+  scene.box(x, y, 3, 3.3, 3.3, 21, faceTones("#726049"));
+  scene.box(x, y, 23, 8, 8, 2, faceTones("#425f59"));
+  scene.box(x, y, 25, 6.5, 6.5, 9, faceTones("#e8c17b"));
+  scene.cone(x, y, 34, 6, 5, ["#4e6a60", "#6a8979", "#3e625b", "#86a890"], 4);
+  if(dist<520){
+    for(const dx of [-3.3,3.3])for(const dy of [-3.3,3.3])
+      scene.line([[x+dx,y+dy,24],[x+dx,y+dy,34]],"#4a6159",.9);
+    scene.box(x,y,39,1.6,1.6,2.8,"#c9aa69");
+  }
 }
 
 // Grass tufts scattered on a jittered grid around the hero, kept out of
@@ -864,13 +891,15 @@ export function queueVistaScenery(scene, cam, state, t) {
   });
 
   const grove = TREES
-    .filter(([x, y, seed]) => onScreen(cam, x, y, 52, 150, 1800)
+    .filter(([x, y, seed]) => y<SEA.y-12 && !inWater(x,y)
+      && onScreen(cam, x, y, 52, 150, 1800)
       && clearScenicSpace(x, y, 17)
       && !hidesHero(cam, hero, x, y, 23 + seed * 18, 82 + seed * 55)
       && !(state.openingGuide && state.objective
-           && Math.hypot(x - state.objective.x, y - state.objective.y) < 52))
+           && Math.hypot(x - state.objective.x, y - state.objective.y) < 90)
+      && !(hero.inVehicle && !clearScenicSpace(x,y,32)))
     .sort((a, b) => camDist(cam, a[0], a[1]) - camDist(cam, b[0], b[1]))
-    .slice(0, 52);
+    .slice(0, 44);
   for (const [x, y, seed] of grove) drawTree(lit, cam, x, y, seed);
 
   const stones = ROCKS
@@ -881,7 +910,7 @@ export function queueVistaScenery(scene, cam, state, t) {
   for (const [x, y, seed] of stones) drawRock(lit, cam, x, y, seed);
 
   for (const [x, y] of lampPosts) {
-    if (onScreen(cam, x, y, 20, 40, 1050)) drawLamp(lit, x, y);
+    if (onScreen(cam, x, y, 20, 40, 1050)) drawLamp(lit, x, y, camDist(cam,x,y));
   }
 
   if (onScreen(cam, LOCK_SPAN.x, LOCK_SPAN.y, 90, 25)) {
@@ -903,7 +932,7 @@ export function queueVistaScenery(scene, cam, state, t) {
     } else if (kind === "windmill") {
       drawWindmill(lit, x, y, t);
     } else if (kind === "ruins") {
-      drawRuins(lit, x, y);
+      drawRuins(lit, cam, x, y);
     } else if (kind === "shrine") {
       drawShrine(lit, x, y);
     } else if (kind === "cave") {
