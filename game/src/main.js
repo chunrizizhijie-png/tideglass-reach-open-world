@@ -33,6 +33,9 @@ import {
   encodeEncounters, decodeEncounters, applyEncounters,
 } from "./encounters.js";
 import { drawEncounterHud } from "./encounter-art.js";
+import {
+  newOpening, dismissOpening, advanceOpening, openingGuidance, guidanceTarget,
+} from "./onboarding.js";
 
 /* ---------- small numeric helpers ---------------------------------------- */
 
@@ -64,6 +67,7 @@ export function makeState() {
     provisions: newManifest(),
     encounters: newEncounters(Date.now() >>> 0),
     questIndex: 0,
+    opening: newOpening(),
     collected: 0,
     discovered: new Set(["harbor"]),
     eastRelay: { tide: false, lens: false, lit: false },
@@ -71,7 +75,7 @@ export function makeState() {
     lit: false,
     won: false,
     dayPhase: 0.22,
-    message: "Mara: “The lighthouse went dark. Follow the Lantern Road to Lanternwick Village.”",
+    message: "Mara: “That tideglass washed ashore when our lighthouse went dark.”",
     messageUntil: 0,
     dialogue: null,
     showMap: false,
@@ -165,7 +169,11 @@ function modalKeyConsumed(event, key) {
   }
   if (state.travel.open || state.travel.flight || key === "t") {
     tradeSession.round = null;
-    if (travelInput(state, event, refreshObjective)) {
+    if (travelInput(state, event, () => {
+      // A loaded save is an existing journey, not a first-time tutorial.
+      dismissOpening(state);
+      refreshObjective();
+    })) {
       dropHeldInput(event);
       return true;
     }
@@ -398,10 +406,16 @@ function moveOnFoot(hero, dx, dy, dt) {
 function collectShards(hero) {
   for (const shard of state.shards) {
     if (shard.taken || gap(hero, shard) >= 52) continue;
+    const firstFind = state.opening?.active && state.collected === 0;
     shard.taken = true;
     state.collected += 1;
     sfx.cue("shard");
-    say(`Tideglass shard collected (${state.collected} / 24). It hums like a struck bell.`, 4);
+    if (firstFind) {
+      dismissOpening(state);
+      say("First shard secured! Follow the golden route to Lanternwick Village.", 5);
+    } else {
+      say(`Tideglass shard collected (${state.collected} / 24). It hums like a struck bell.`, 4);
+    }
     const quest = activeQuest();
     if (quest?.collect && state.collected >= quest.collect) finishQuest();
     refreshObjective();
@@ -438,6 +452,7 @@ function checkQuestArrival(hero) {
 function step(dt, t) {
   if (state.travel.open) return;
   if (stepFlight(state, dt)) {
+    dismissOpening(state);
     if (!state.travel.flight) {
       refreshObjective();
       say("The sailwing lands. Welcome back, courier.", 3);
@@ -477,6 +492,7 @@ function step(dt, t) {
   collectShards(hero);
   noteDiscoveries(hero);
   checkQuestArrival(hero);
+  advanceOpening(state);
   hero.hp = clamp(hero.hp + dt / 2600, 0, hero.maxHp);
 }
 
@@ -781,7 +797,9 @@ function frame(now) {
 
   const cam = camera();
   const relay = eastRelayRoute(state);
-  const viewState = relay ? { ...state, objective: relay.target } : state;
+  const openingGuide = shotName && shotName !== "opening" ? null : openingGuidance(state);
+  const shownTarget = guidanceTarget(state, openingGuide, relay);
+  const viewState = { ...state, openingGuide, objective: shownTarget };
   const viewport = { w: canvas.width, h: canvas.height };
 
   drawWorld(ctx, cam, viewport, viewState, now);
