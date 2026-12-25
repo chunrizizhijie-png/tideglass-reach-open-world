@@ -12,13 +12,22 @@ import { routeReading } from "./quest-guidance.js";
 const TAU = Math.PI * 2;
 const WOOD = "#885838", IRON = "#344a50", GOLD = "#ffe3a3", MINT = "#a3fff1";
 const motion = new WeakMap();
+const shadedColors = new Map();
 const gap = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
 
 function shade(hex, value) {
   if (!/^#[0-9a-f]{6}$/i.test(hex)) return hex;
-  const rgb = [1, 3, 5].map(i => clamp(Math.round(parseInt(hex.slice(i, i + 2), 16) * value), 0, 255));
-  return "#" + rgb.map(c => c.toString(16).padStart(2, "0")).join("");
+  // Quantized Lambert factors are visually indistinguishable at game
+  // scale; memoize rather than formatting thousands of colors every frame.
+  const factor = Math.round(value * 100) / 100;
+  const key = hex + ":" + factor;
+  if (shadedColors.has(key)) return shadedColors.get(key);
+  const rgb = [1, 3, 5].map(i => clamp(Math.round(parseInt(hex.slice(i, i + 2), 16) * factor), 0, 255));
+  const result = "#" + rgb.map(c => c.toString(16).padStart(2, "0")).join("");
+  if (shadedColors.size > 4096) shadedColors.clear();
+  shadedColors.set(key, result);
+  return result;
 }
 
 function orient(x, y, heading = 0, height = 0, scale = 1) {
@@ -112,6 +121,43 @@ function visible(cam, x, y, z = 0, radius = 100) {
   return Math.hypot(x-cam.x,y-cam.y)<250+radius;
 }
 
+// Camera collision is visual only. An actor entirely ahead of the player,
+// beside the corridor or close to the hero remains opaque. Only figures
+// between the camera and courier can fade, including during orbit.
+export function actorCutawayOpacity(cam, hero, actor, radius=20) {
+  const dx=hero.x-cam.x, dy=hero.y-cam.y;
+  const span=Math.hypot(dx,dy);
+  if(span<50) return 1;
+  const ux=dx/span, uy=dy/span;
+  const rx=actor.x-cam.x, ry=actor.y-cam.y;
+  const along=rx*ux+ry*uy;
+  if(along>=span-22 || along < -radius) return 1;
+  const side=Math.abs(-rx*uy+ry*ux);
+  const vehicle=hero.inVehicle||hero.inBoat;
+  const corridor=radius+(vehicle?57:40)*clamp(along/span,.15,1)+18;
+  const sideFade=clamp((corridor+27-side)/27,0,1);
+  const nearFade=clamp((span-along-22)/(span*.49),0,1);
+  return 1-.86*sideFade*nearFade;
+}
+
+function alphaColor(color, opacity) {
+  if(color===null||color===undefined) return color;
+  if(/^#[0-9a-f]{6}$/i.test(color)) {
+    const rgb=[1,3,5].map(i=>parseInt(color.slice(i,i+2),16));
+    return "rgba("+rgb.join(",")+","+opacity.toFixed(2)+")";
+  }
+  const rgba=/^rgba\(([^,]+),([^,]+),([^,]+),([^\)]+)\)$/.exec(color);
+  return rgba?"rgba("+rgba[1]+","+rgba[2]+","+rgba[3]+","+(Number(rgba[4])*opacity).toFixed(2)+")":color;
+}
+function translucentActor(scene,opacity,showLabels) {
+  if(opacity>=.995) return scene;
+  return {
+    poly(points,fill,stroke) { scene.poly(points,alphaColor(fill,opacity),alphaColor(stroke,opacity)); },
+    line(points,color,width) { scene.line(points,alphaColor(color,opacity),width); },
+    label(text,x,y,z,color) { if(showLabels) scene.label(text,x,y,z,color); },
+  };
+}
+
 function actorPose(actor, t, defaultHeading) {
   const last=motion.get(actor);
   let heading=last?.heading??defaultHeading;
@@ -144,7 +190,7 @@ function lantern(scene, at, r,f,z, color=GOLD) {
 function person(scene, x, y, heading, t, opts = {}) {
   const hero=opts.hero===true, stride=opts.stride||0, base=opts.height||0;
   const s=opts.scale||1, at=orient(x,y,heading,base,s);
-  const cloak=hero?"#b44e37":opts.color||"#527f89";
+  const cloak=hero?"#c85b43":opts.color||"#527f89";
   const trim=hero?"#f3c789":"#c8bc98";
   const lift=Math.max(0,Math.sin(t/130))*Math.min(2,Math.abs(stride)*.22);
   if(!base) groundOval(scene,at,17,13);
@@ -177,6 +223,14 @@ function person(scene, x, y, heading, t, opts = {}) {
   // Hood seam and clasp are three-dimensional strips on the mesh.
   line(scene,at,[[-8,3.7,55+lift],[-9,2.3,63+lift],[-6,1,70+lift],[0,-2.8,75+lift],[6,1,70+lift],[9,2.3,63+lift],[8,3.7,55+lift]],trim,1.3);
 
+  if(hero) {
+    // Sailcloth scarf and tide-diamond clasp make the courier read against
+    // roofs, reddish dunes and trees alike, in front or back view.
+    loft(scene,at,[[0,0,49+lift,10,7.8],[0,0,52+lift,8.5,7]],"#e9c995",8);
+    polygon(scene,at,[[-9,-7.3,50+lift],[9,-7.3,50+lift],[7,-9,43+lift],[0,-10.8,40+lift],[-7,-9,43+lift]],"#385e63");
+    line(scene,at,[[-9,-7.5,50+lift],[-7,-9.2,43+lift],[0,-11,40+lift],[7,-9.2,43+lift],[9,-7.5,50+lift]],"#e8c288",1.8);
+    crystal(scene,at,0,8.1,44+lift,2.7,5.4,GOLD,4);
+  }
   if(hero) {
     block(scene,at,0,-9.2,29+lift,16,7,14,"#9d6d3e");
     block(scene,at,0,-9.8,42+lift,17,7.1,3,"#c39353");
@@ -569,12 +623,23 @@ export function queueVistaActors(scene,cam,state,t) {
   for(const npc of state.npcs) {
     if(!visible(cam,npc.x,npc.y,40,60)) continue;
     const heading=Math.atan2(hero.y-npc.y,hero.x-npc.x);
-    const pose=actorPose(npc,t,heading);
-    person(scene,npc.x,npc.y,gap(hero,npc)<110?heading:pose.heading,t,{color:npc.color,stride:pose.stride,scale:.87});
-    if(gap(hero,npc)<300) scene.label((gap(hero,npc)<95?"E · ":"")+npc.name,npc.x,npc.y,73,"#f7dfb6");
+    const pose=actorPose(npc,t,heading), d=gap(hero,npc);
+    const opacity=actorCutawayOpacity(cam,hero,npc,20);
+    // A near-camera NPC outside talk range is incidental scenery. If he
+    // covers the courier almost completely, leave him out of that frame.
+    if(opacity>.22 || d<95) {
+      person(translucentActor(scene,opacity,true),npc.x,npc.y,d<110?heading:pose.heading,t,{color:npc.color,stride:pose.stride,scale:.87});
+    }
+    if(d<300 && (opacity>.65 || d<95)) scene.label((d<95?"E · ":"")+npc.name,npc.x,npc.y,73,"#f7dfb6");
   }
   for(const foe of state.enemies) {
-    if(foe.hp>0 && visible(cam,foe.x,foe.y,45,110)) foeModel(scene,foe,hero,t);
+    if(foe.hp>0 && visible(cam,foe.x,foe.y,45,110)) {
+      const fade=actorCutawayOpacity(cam,hero,foe,foe.kind==="warden"?42:28);
+      // Keep a visible silhouette and the complete attack footprint even
+      // when a foe is in the camera's blind zone. Front threats stay solid.
+      const opacity=Math.max(foe.tell ? .38 : .25,fade);
+      foeModel(translucentActor(scene,opacity,opacity>.65||Boolean(foe.tell)),foe,hero,t);
+    }
   }
   if(hero.inVehicle || visible(cam,state.cart.x,state.cart.y,40,112)) {
     cartModel(scene,state.cart,t,hero.inVehicle);

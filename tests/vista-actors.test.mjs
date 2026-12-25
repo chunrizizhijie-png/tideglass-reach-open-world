@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { queueVistaActors } from "../game/src/vista-actors.js";
+import { queueVistaActors, actorCutawayOpacity } from "../game/src/vista-actors.js";
 import { LANDMARKS, SHARDS, NPCS, inWater, seededRandom } from "../game/src/world.js";
 import { roster, newCombat, warning, contains } from "../game/src/combat.js";
 import { newTravel } from "../game/src/travel-motion.js";
@@ -57,3 +57,11 @@ assert.ok(audit(state,player).polys.length>100);
 player.inBoat=false;state.travel.flight={heading:.3,height:60};
 assert.ok(audit(state,player).polys.some(v=>v.p.some(p=>p[2]>110)));
 console.log("Vista actors: true world vertices, live collectible, hollow-ring safe center, mounted/flight geometry and non-mutating renderer verified.");
+
+const view={x:0,y:0};
+const courier={x:270,y:0};
+assert.equal(actorCutawayOpacity(view,courier,{x:380,y:0}),1,"front threat never fades");
+assert.equal(actorCutawayOpacity(view,courier,{x:110,y:200}),1,"side NPC never fades");
+assert.equal(actorCutawayOpacity(view,courier,{x:260,y:0}),1,"close threat remains readable");
+assert.ok(actorCutawayOpacity(view,courier,{x:34,y:0})<.25,"central behind-camera obstruction fades");
+assert.ok(actorCutawayOpacity({x:270,y:270},courier,{x:270,y:230})<.25,"cutaway follows camera orbit");
