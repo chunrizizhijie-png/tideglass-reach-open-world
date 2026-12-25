@@ -40,6 +40,7 @@ import {
 import { drawJourneyHud } from "./journey-hud.js";
 import { makePerspective } from "./perspective-camera.js";
 import { drawVista } from "./vista.js";
+import { guidancePath } from "./quest-guidance.js";
 
 /* ---------- small numeric helpers ---------------------------------------- */
 
@@ -724,8 +725,9 @@ function frame(now) {
 
   if (vistaMode === "3d") {
     const vehicle = state.player.inVehicle ? state.cart : state.player.inBoat ? state.boat : null;
+    const nextWaypoint = guidancePath(state.player,viewState.objective).find((point,index)=>index>0&&gap(point,state.player)>70) || viewState.objective;
     const target = vehicle ? {x:state.player.x + Math.cos(vehicle.angle) * 500,
-      y:state.player.y + Math.sin(vehicle.angle) * 500} : viewState.objective;
+      y:state.player.y + Math.sin(vehicle.angle) * 500} : nextWaypoint;
     const orbit = overlaysOpen || state.travel.open || shotName ? 0 :
       ((heldKeys.has(".") ? 1 : 0) - (heldKeys.has(",") ? 1 : 0)) * dt * .0025;
     vistaCamera = makePerspective(state.player, target, viewport, vistaCamera, dt, orbit);
