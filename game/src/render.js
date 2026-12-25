@@ -1,7 +1,7 @@
 // Canvas painting for Tideglass Reach. Every visual is a path, gradient or
 // arc produced at runtime, so the game needs no image/font downloads.
 import {
-  WORLD, BIOMES, LAKES, SEA, ROAD, ROAD_NORTH, ROAD_WEST,
+  WORLD, LAKES, SEA, ROAD, ROAD_NORTH, ROAD_WEST,
   LANDMARKS, HOUSES, TREES, ROCKS, FLOWERS, biomeAt,
 } from "./world.js";
 import {
@@ -9,7 +9,7 @@ import {
   paintConifer, paintStones, paintRoadMarks,
 } from "./atmosphere.js";
 import { paintFoe, paintCombat } from "./combat-art.js";
-import { paintLandscape, paintVillageGround, paintLandscapeDetails, clearScenicSpace } from "./scenic-art.js";
+import { paintLandscape, paintChartLandscape, paintVillageGround, paintLandscapeDetails, clearScenicSpace } from "./scenic-art.js";
 import { drawTradeStations } from "./trade-render.js";
 import { drawEncounterWorld, markEncounterMap } from "./encounter-art.js";
 import { EAST_ROADS } from "./eastreach.js";
@@ -958,16 +958,7 @@ export function drawMinimap(ctx, x, y, w, h, state, t) {
   ctx.roundRect(x, y, w, h, 14);
   ctx.clip();
 
-  block(ctx, x, y, w, h, INK.meadow);
-  for (const region of BIOMES) {
-    block(ctx, mapX(region.x), mapY(region.y), region.w * scaleX, region.h * scaleY, region.ground);
-  }
-  block(ctx, x, mapY(SEA.y), w, h, "#22779e");
-
-  ctx.fillStyle = "#3d9dc4";
-  for (const lake of LAKES) {
-    oval(ctx, mapX(lake.x), mapY(lake.y), lake.rx * scaleX, lake.ry * scaleY);
-  }
+  paintChartLandscape(ctx, x, y, w, h);
 
   ctx.strokeStyle = "#f3d9a0";
   ctx.lineWidth = 3;

@@ -33,3 +33,10 @@ direct file:// navigation: village, default harbor, warden and lighthouse
 rendered with zero nonlocal requests and zero page errors. All 22 existing
 tests passed. Regenerate the classic entry after integrating source changes.
 No new audio, external assets, dependencies or gameplay data.
+
+The full chart and compact minimap now reuse the same cached terrain colours,
+with actual tree and stone scatter, accurate lake and sea geometry, engraved
+wave marks and understated chart grid/title. Roads, landmarks, objective
+route, marker positions and overlay controls are unchanged. No new assets;
+the chart atlas is drawn once in memory. Verified real Chrome map pose:
+no page errors or external requests, 32/32 tests at the integrated base.

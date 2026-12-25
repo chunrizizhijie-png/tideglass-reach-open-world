@@ -1,7 +1,7 @@
 // Original, world-anchored landscape art for the Reach.
 // The terrain atlas is painted once in memory; no asset files, requests,
 // collision changes or camera-dependent random noise.
-import { WORLD, BIOMES, HOUSES, LANDMARKS, ROAD, ROAD_NORTH, ROAD_WEST, LAKES, SEA, inWater } from "./world.js";
+import { WORLD, BIOMES, HOUSES, LANDMARKS, ROAD, ROAD_NORTH, ROAD_WEST, LAKES, SEA, TREES, ROCKS, inWater } from "./world.js";
 import { EAST_ROADS } from "./eastreach.js";
 
 const TAU = Math.PI * 2;
@@ -13,6 +13,7 @@ const PALETTES = {
 const BASE = PALETTES.meadow;
 const ATLAS_SCALE = 5;
 let terrainAtlas = null;
+let chartAtlas = null;
 
 function hash(x, y, salt = 1) {
   let n = Math.imul(x | 0, 374761393) + Math.imul(y | 0, 668265263) + Math.imul(salt, 1274126177);
@@ -79,6 +80,77 @@ export function paintLandscape(ctx, cam, view) {
   ctx.imageSmoothingEnabled = true;
   ctx.drawImage(terrainAtlas, cam.x / ATLAS_SCALE, cam.y / ATLAS_SCALE,
     view.w / ATLAS_SCALE, view.h / ATLAS_SCALE, 0, 0, view.w, view.h);
+  ctx.restore();
+}
+
+// Chart artwork uses the same world atlas and actual seeded object positions;
+// only map styling differs. Draw it once to keep the always-on minimap cheap.
+function buildChartAtlas() {
+  if (!terrainAtlas) terrainAtlas = buildTerrainAtlas();
+  const atlas = document.createElement("canvas");
+  atlas.width = terrainAtlas.width; atlas.height = terrainAtlas.height;
+  const brush = atlas.getContext("2d");
+  brush.drawImage(terrainAtlas, 0, 0);
+  brush.save();
+  brush.scale(1 / ATLAS_SCALE, 1 / ATLAS_SCALE);
+  // Muted forest engravings and stone hachures use genuine scatter positions.
+  for (let i=0;i<TREES.length;i+=3) {
+    const [x,y,seed]=TREES[i];
+    if (y>SEA.y-10 || !clearScenicSpace(x,y,5)) continue;
+    const w=10+seed*7,h=15+seed*9;
+    fillShape(brush, [[x-w,y+5],[x,y-h],[x+w,y+5]], "#244a3e64");
+    polyline(brush, [[x-2,y+3],[x-2,y+9]], "#3f574466", 3);
+  }
+  for (let i=0;i<ROCKS.length;i+=4) {
+    const [x,y,seed]=ROCKS[i];
+    if(y>SEA.y-10)continue;
+    fillShape(brush,[[x-7,y+3],[x-3,y-5-seed*4],[x+6,y-3],[x+10,y+3]],"#c8c9b068");
+  }
+  const sea = brush.createLinearGradient(0,SEA.y,0,WORLD.h);
+  sea.addColorStop(0,"#74a8a7");sea.addColorStop(.2,"#437f8a");sea.addColorStop(1,"#2b596d");
+  brush.fillStyle=sea;
+  brush.fillRect(0,SEA.y,WORLD.w,WORLD.h-SEA.y);
+  brush.strokeStyle="#c9dec0b3";brush.lineWidth=6;
+  brush.beginPath();brush.moveTo(0,SEA.y);brush.lineTo(WORLD.w,SEA.y);brush.stroke();
+  brush.strokeStyle="#2a646c65";brush.lineWidth=3;
+  brush.beginPath();brush.moveTo(0,SEA.y+25);brush.lineTo(WORLD.w,SEA.y+25);brush.stroke();
+  for(const lake of LAKES){
+    const {x,y,rx,ry}=lake;
+    ellipse(brush,x,y,rx+9,ry+9,"#c6c7a0b8");
+    const water=brush.createRadialGradient(x-rx*.15,y-ry*.14,3,x,y,rx);
+    water.addColorStop(0,"#326a85");water.addColorStop(.72,"#498f9a");water.addColorStop(1,"#7cafaa");
+    ellipse(brush,x,y,rx,ry,water);
+    for(let wave=0;wave<3;wave++){
+      brush.strokeStyle="#beded64d";brush.lineWidth=3.5;
+      brush.beginPath();brush.ellipse(x,y,rx*(.46+.17*wave),ry*(.46+.17*wave),0,.2+wave*.8,1.8+wave*.8);brush.stroke();
+    }
+  }
+  // Fine maritime chart linework. The basin outline and map extents
+  // are unwarped, and the grid is deliberately too faint to compete with routes.
+  for(let gy=SEA.y+53;gy<WORLD.h-16;gy+=54){
+    for(let gx=40;gx<WORLD.w-40;gx+=136){
+      const d=hash(gx,gy,75)*58;
+      polyline(brush,[[gx+d,gy],[gx+d+22,gy-3],[gx+d+46,gy]],"#c5e1d338",3.1);
+    }
+  }
+  brush.restore();
+  return atlas;
+}
+export function paintChartLandscape(ctx, x, y, w, h) {
+  if (!chartAtlas) chartAtlas = buildChartAtlas();
+  ctx.save();
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(chartAtlas,x,y,w,h);
+  if(w>700){
+    // An unobtrusive reference grid and a coastal chart title, reserved for
+    // the full world map; minimap stays completely uncluttered.
+    ctx.strokeStyle="#dce3c510";ctx.lineWidth=1;
+    for(let i=1;i<5;i++){const sx=x+i*w/5;ctx.beginPath();ctx.moveTo(sx,y);ctx.lineTo(sx,y+h);ctx.stroke();}
+    for(let i=1;i<4;i++){const sy=y+i*h/4;ctx.beginPath();ctx.moveTo(x,sy);ctx.lineTo(x+w,sy);ctx.stroke();}
+    ctx.fillStyle="#b5d7d4bb";ctx.textAlign="center";
+    ctx.font="italic 500 15px Georgia, serif";
+    ctx.fillText("T I D E G L A S S   S E A",x+w*.50,y+h*.955);
+  }
   ctx.restore();
 }
 
