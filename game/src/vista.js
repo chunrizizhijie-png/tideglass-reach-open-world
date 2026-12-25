@@ -42,7 +42,7 @@ function queueQuestBeacon(scene,state,t) {
   const z=height+Math.sin(t/400)*6;
   scene.poly([[x-r,y,z],[x,y,z+r],[x+r,y,z],[x,y,z-r]],"#ffe4a2");
   scene.poly([[x,y-r,z],[x,y,z+r],[x,y+r,z],[x,y,z-r]],"#ffca6b");
-  scene.label(state.openingGuide?"FIRST SHARD":(target.name||"STORY TARGET"),x,y,z+12,"#ffe5a0");
+  if (typeof target.id !== "number") scene.label(state.openingGuide?"FIRST SHARD":(target.name||"STORY TARGET"),x,y,z+12,"#ffe5a0");
 }
 
 export function drawVista(ctx,cam,state,t) {

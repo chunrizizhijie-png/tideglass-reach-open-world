@@ -86,9 +86,11 @@ export function makeVistaScene(ctx,cam) {
       if(face.stroke){ctx.strokeStyle=face.stroke;ctx.lineWidth=.8;ctx.stroke()}
     }
     if(drawLabels){
-      const used=[];
+      const used=[], names=new Set();
       labels.sort((a,b)=>a.depth-b.depth);
       for(const l of labels){
+        const key=l.text.trim().toLowerCase();
+        if(names.has(key))continue;
         const size=l.depth<350?14:12;
         ctx.font="700 "+size+"px system-ui,sans-serif";
         ctx.textAlign="center";ctx.textBaseline="middle";
@@ -96,7 +98,7 @@ export function makeVistaScene(ctx,cam) {
         const r={x:l.x-w/2,y:l.y-h/2,w,h};
         if(r.y<8||r.y+h>cam.h-8||r.x<6||r.x+w>cam.w-6)continue;
         if(used.some(o=>r.x<o.x+o.w+4&&r.x+r.w+4>o.x&&r.y<o.y+o.h+4&&r.y+r.h+4>o.y))continue;
-        used.push(r);ctx.fillStyle="rgba(14,30,37,.83)";
+        used.push(r);names.add(key);ctx.fillStyle="rgba(14,30,37,.83)";
         ctx.beginPath();ctx.roundRect(r.x,r.y,r.w,r.h,6);ctx.fill();
         ctx.fillStyle=l.color;ctx.fillText(l.text,l.x,l.y,w-12);
       }
