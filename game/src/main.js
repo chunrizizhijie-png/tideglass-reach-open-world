@@ -41,6 +41,8 @@ import { drawJourneyHud } from "./journey-hud.js";
 import { makePerspective } from "./perspective-camera.js";
 import { drawVista } from "./vista.js";
 import { guidancePath } from "./quest-guidance.js";
+import { newEcho, invokeEcho, advanceEcho, encodeEcho, decodeEcho, applyEcho } from "./tideglass-echo.js";
+import { drawEchoWorld, drawEchoMap } from "./echo-art.js";
 
 /* ---------- small numeric helpers ---------------------------------------- */
 
@@ -81,6 +83,7 @@ export function makeState() {
     discovered: new Set(["harbor"]),
     eastRelay: { tide: false, lens: false, lit: false },
     marshChimes: newChimes(),
+    tideglassEcho: newEcho(),
     lit: false,
     won: false,
     dayPhase: 0.22,
@@ -104,6 +107,7 @@ registerCheckpointPart("provisions", serializeTradeCargo, decodeTradeCargo, (tar
 registerCheckpointPart("east-relay", encodeEastRelay, decodeEastRelay, applyEastRelay);
 registerCheckpointPart("encounters", encodeEncounters, decodeEncounters, applyEncounters, true);
 registerCheckpointPart("marsh-chimes", encodeChimes, decodeChimes, applyChimes, true);
+registerCheckpointPart("tideglass-echo", encodeEcho, decodeEcho, applyEcho, true);
 
 const state = makeState();
 const tradeSession = newTradeSession();
@@ -242,6 +246,11 @@ addEventListener("keydown", (event) => {
   if (key === "m") { state.showMap = !state.showMap; state.showQuests = false; dropHeldInput(); }
   if (key === "q") { state.showQuests = !state.showQuests; state.showMap = false; dropHeldInput(); }
   if (key === "e") interact();
+  if (key === "h" && !shotName) {
+    const echoMessage = invokeEcho(state);
+    if (echoMessage) say(echoMessage, 5);
+    event.preventDefault();
+  }
   if (key === "z") playCombat("dodge");
   if (key === "x") playCombat("pulse");
   if (event.key === " ") { attack(); event.preventDefault(); }
@@ -529,6 +538,8 @@ function step(dt, t) {
   noteDiscoveries(hero);
   checkQuestArrival(hero);
   advanceOpening(state);
+  const memory = advanceEcho(state);
+  if (memory) say(memory, 5);
   hero.hp = clamp(hero.hp + dt / 2600, 0, hero.maxHp);
 }
 
@@ -555,6 +566,7 @@ function drawHud(t, viewState, relay) {
   const view = { w: canvas.width, h: canvas.height };
   const { map } = drawJourneyHud(ctx, view, state, viewState, relay, t);
   drawMinimap(ctx, map.x, map.y, map.w, map.h, viewState, t);
+  drawEchoMap(ctx, map.x, map.y, map.w, map.h, WORLD, state);
   if (state.showQuests) drawQuestLog();
   if (state.showMap) drawFullMap(t, viewState);
 }
@@ -588,6 +600,7 @@ function drawFullMap(t, viewState) {
   const mapWidth = canvas.width - 160;
   const mapHeight = canvas.height - 150;
   drawMinimap(ctx, 80, 64, mapWidth, mapHeight, viewState, t);
+  drawEchoMap(ctx, 80, 64, mapWidth, mapHeight, WORLD, state);
   const occupied = chartLabels(ctx, LANDMARKS, 80, 64, mapWidth, mapHeight, WORLD, label);
   drawChimeMap(ctx, 80, 64, mapWidth, mapHeight, WORLD, state, occupied);
   label(
@@ -741,6 +754,7 @@ function frame(now) {
     ctx.scale(cam.scale, cam.scale);
     drawWorld(ctx, cam, sceneViewport, viewState, now);
     drawTravelWorld(ctx, cam, sceneViewport, state, now);
+    drawEchoWorld(ctx, cam, sceneViewport, state, now);
     ctx.restore();
   }
   drawHud(now, viewState, relay);
