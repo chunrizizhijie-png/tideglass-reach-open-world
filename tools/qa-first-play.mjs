@@ -2,6 +2,7 @@
 // Run with Node 22+ and separately installed Playwright + real Chrome:
 // CHROME=/path/to/chrome-headless-shell node tools/qa-first-play.mjs --repo . --out /tmp/tideglass-qa
 // --baseline audits the prior release, which has no starter-shard objective.
+// --legacy-view forces the retained 2D view when auditing a perspective build.
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -15,6 +16,7 @@ const opt = (name, fallback) => args.includes(name) ? args[args.indexOf(name)+1]
 const repo = path.resolve(opt("--repo", path.join(import.meta.dirname, "..")));
 const out = path.resolve(opt("--out", path.join("/tmp", "tideglass-first-play")));
 const baseline = args.includes("--baseline");
+const legacyView = args.includes("--legacy-view");
 const browserPath = process.env.CHROME;
 assert(browserPath, "Set CHROME to the real Chrome/Chromium executable");
 await fs.mkdir(out, { recursive: true });
@@ -106,9 +108,15 @@ async function walkTo(destination, radius, maxSteps = 16) {
   return s;
 }
 try {
-  await page.goto(url, { waitUntil: "load" });
+  await page.goto(legacyView ? url + "?view=2d" : url, { waitUntil: "load" });
   await page.waitForFunction(() => window.__firstPlayQaText().some(t => /Tideglass Reach/i.test(t)));
   await page.waitForTimeout(500);
+  // The 2D compatibility harness still works when the default view is 3D.
+  if (await page.locator("canvas#game").getAttribute("data-view") === "3d") {
+    await page.keyboard.press("v");
+    await page.waitForFunction(() => document.querySelector("canvas#game").dataset.view === "2d");
+    await page.waitForTimeout(1400);
+  }
   assert.equal(await page.locator("canvas#game").count(), 1);
   const opening = await textNow();
   log.push({ initialText: opening });
