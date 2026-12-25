@@ -12,7 +12,7 @@ saltshore sea — on foot, by sail-cart, ferry skiff and sailwing, gather the
 fallen tideglass shards, ring the marsh bells, work the Shore Ledger, face
 the Stone Warden in the Sunken Court, and relight the lighthouse.
 
-![Lanternwick Village and the golden quest route](screenshots/01-lanternwick-village.jpg)
+![Tideglass Echo – a golden coastal road and violet memory trail](screenshots/01-tideglass-echo.jpg)
 
 ## Run it
 
@@ -25,9 +25,9 @@ disk; regenerate it with `node tools/build-file-entry.mjs` after editing
 node serve.ts   # then open http://localhost:8080
 ```
 
-Screenshot deep links (same file, query parameters): `?shot=village`,
+Screenshot deep links (same file, query parameters): `?shot=echo`,
 `?shot=drive`, `?shot=map`, `?shot=warden` — see `shots.json`. Extra
-poses: `?shot=eastreach`, `?shot=passage`, `?shot=waybill`,
+poses: `?shot=village`, `?shot=eastreach`, `?shot=passage`, `?shot=waybill`,
 `?shot=lighthouse`, `?shot=opening` (the same fresh-start scene), and
 `?shot=echo` (the real post-collection H interaction).
 
