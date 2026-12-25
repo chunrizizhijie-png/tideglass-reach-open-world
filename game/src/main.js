@@ -619,6 +619,16 @@ function drawFullMap(t, viewState) {
 // only repositions the courier and pre-fills progress counters.
 
 const SHOT_POSES = {
+  // Reproducible view of a legitimate fresh journey after collecting shard
+  // 21 and invoking the same H action available in normal play.
+  echo(hero) {
+    const first = state.shards.find(shard => shard.id === 21);
+    hero.x = first.x; hero.y = first.y;
+    first.taken = true; state.collected = 1;
+    dismissOpening(state);
+    const message = invokeEcho(state);
+    if (message) say(message, 60);
+  },
   encounter(hero) {
     hero.x = 470;
     hero.y = 2120;
