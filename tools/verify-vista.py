@@ -316,7 +316,7 @@ def main(chrome, capture_dir, quick=False):
             if width==1280:
                 # All existing game poses are still actual 3-D renders. A
                 # pose must not write a real save in either view.
-                poses=["opening","village","drive","map","warden","eastreach","passage","waybill","lighthouse"]
+                poses=["opening","echo","village","drive","map","warden","eastreach","passage","waybill","lighthouse"]
                 expected_raw=raw()
                 for pose in poses:
                     go(f"{uri}?shot={pose}")
