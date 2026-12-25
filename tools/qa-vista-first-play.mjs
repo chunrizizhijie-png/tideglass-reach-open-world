@@ -10,6 +10,7 @@ const require = createRequire(import.meta.url);
 const { chromium } = require("playwright");
 const opt = (name, fallback) => process.argv.includes(name) ? process.argv[process.argv.indexOf(name)+1] : fallback;
 const repo = path.resolve(opt("--repo", path.join(import.meta.dirname, "..")));
+const echoOnly=process.argv.includes("--echo-only");
 const out = path.resolve(opt("--out", "/tmp/tideglass-vista-qa"));
 const chrome = process.env.CHROME;
 assert(chrome,"CHROME must point to an actual Chrome/Chromium executable");
@@ -206,6 +207,40 @@ try{
   dryRoute(route);
   report.push({collectedSeconds:pickupSeconds,shard:shard.id,postPickup:current.p,roadRoute:route,afterPickup});
   await screenshot("03-live-3d-shard");
+  if(echoOnly){
+    const {ECHO_LANTERN,ECHO_WAYPOINTS,ECHO_START_RADIUS,ECHO_REWARD}=await game("tideglass-echo.js");
+    const stage=s=>s.parts["tideglass-echo"].stage;
+    assert.equal(stage(current),0,"Echo cannot begin before the player invokes it");
+    assert(gap(current.p,ECHO_LANTERN)<=ECHO_START_RADIUS,"Actual pickup must leave the courier close enough to invoke H");
+    await page.keyboard.press("h");await page.waitForTimeout(300);
+    const activated=await snapshot();
+    assert.equal(stage(activated),1);
+    assert.equal(activated.p.coins,current.p.coins,"Activation must not claim a reward");
+    const activationText=await text();
+    assert(activationText.some(t=>/Tideglass Echo revealed|violet rings/i.test(t)),"H did not display real activation");
+    await screenshot("04-live-echo-active");
+    report.push({echoActivation:activated.p,echoStage:stage(activated),activationText});
+    yaw=heading(activated.p,cameraGoal(activated));
+    let latest=activated;
+    for(let i=0;i<ECHO_WAYPOINTS.length;i++){
+      latest=await walkTo(ECHO_WAYPOINTS[i],38);
+      assert.equal(stage(latest),i+2,"Walking through the actual ring did not advance exactly one Echo stage");
+      report.push({echoRing:i+1,stage:stage(latest),position:latest.p});
+      await page.waitForTimeout(250);
+      await screenshot("echo-ring-"+(i+1));
+    }
+    assert.equal(latest.quest,0,"Optional Echo must not prematurely complete the story");
+    assert.equal(latest.p.coins,activated.p.coins+ECHO_REWARD,"Echo must award exactly 18 coins");
+    await page.keyboard.press("h");
+    const afterRepeat=await snapshot();
+    assert.equal(afterRepeat.p.coins,latest.p.coins,"Re-invoking completed Echo duplicated the reward");
+    await openLive();
+    await page.keyboard.press("t");await page.keyboard.press("l");await page.keyboard.press("t");
+    const restored=await snapshot();
+    assert.equal(stage(restored),4,"Completed Echo rejected a genuine saved v1 checkpoint");
+    assert.equal(restored.p.coins,latest.p.coins);
+    report.push({echoComplete:stage(restored),coins:restored.p.coins,oneTimeReward:ECHO_REWARD,saveRestored:true});
+  }else{
   // Sky rays do not correspond to ground points; a sky click must not walk.
   const beforeSky=await snapshot();
   await mouseHold({x:640,y:75},300);
@@ -241,6 +276,7 @@ try{
   assert(dotNormalized(motion,beforeCam.forwardX,beforeCam.forwardY)<0.90,"Orbit key did not genuinely rotate camera-relative input");
   report.push({orbitForwardCosine:dotNormalized(motion,beforeCam.forwardX,beforeCam.forwardY),orbitMotion:motion});
   await screenshot("05-live-orbit");
+  }
   assert.equal(network.length,0,network.join(", "));
   assert.equal(errors.length,0,errors.join("\n"));
   report.push({pass:true,browser:browser.version(),network,errors});
