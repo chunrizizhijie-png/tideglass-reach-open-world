@@ -98,6 +98,10 @@ try {
   log.push({ initialText: opening });
   assert(opening.some(t => /WASD|arrow keys|move|walk/i.test(t)), "Opening must explain movement");
   assert(opening.some(t => /route|Lanternwick Village|first shard/i.test(t)), "Opening must explain destination");
+  if (!baseline) {
+    assert(opening.some(t => /find your first shard/i.test(t)), "New live game must show the actual starter objective");
+    assert(opening.some(t => /walk over the glowing tideglass/i.test(t)), "Starter objective must explain collection");
+  }
   await screenshot("01-start-live");
   const start = await snapshot();
   log.push({ initialState: { p:start.p, quest:start.quest, taken:start.taken }});
@@ -111,14 +115,15 @@ try {
   const secs = (Date.now()-t0)/1000;
   assert(afterShard.taken.includes(firstShard.id), "Walking to shard must genuinely collect it");
   assert.equal(afterShard.quest, 0, "Starter pickup must not skip the main quest");
-  await page.waitForTimeout(220);
+  await page.waitForTimeout(1350);
   const nextText = await textNow();
   log.push({ shardCollectedSeconds: secs, postPickupText:nextText,
     p:afterShard.p, quest:afterShard.quest, taken:afterShard.taken });
   if (!baseline) {
     assert(secs < 30, "Starter pickup must fit within the first 30 seconds");
-    assert(nextText.some(t => /Lanternwick Village|Lanternwick|golden route/i.test(t)),
+    assert(nextText.some(t => /Reach Lanternwick Village/i.test(t)),
       "After collection, prompt/route must direct toward the main quest");
+    assert(!nextText.some(t => /find your first shard/i.test(t)), "Completed opening prompt must disappear");
   }
   await screenshot("02-real-shard-picked-up");
   // Mouse walk is exercised from a settled, open-world position.
@@ -137,6 +142,14 @@ try {
   assert(gap(afterMap.p,afterMouse.p)<1, "Map modal must suppress movement");
   // Go to Lanternwick and verify the main quest still awards actual progress.
   const village = world.LANDMARKS.find(l => l.id==="village");
+  // Where the road-guidance module exists, walk its actual waypoints rather
+  // than teleporting or cutting a straight line across the fen.
+  if (!baseline) {
+    const guidance = await import(pathToFileURL(path.join(repo, "game", "src", "quest-guidance.js")));
+    const points = guidance.guidancePath(afterMap.p, village);
+    for (const p of points.slice(1,-1)) await walkTo(p, 53);
+    log.push({ followedRoute: points });
+  }
   const atVillage = await walkTo(village, 125);
   assert(atVillage.quest >= 1, "Main quest did not advance on village arrival");
   assert(atVillage.p.coins >= 10, "Village quest did not award coins");
@@ -145,7 +158,7 @@ try {
   await page.keyboard.press("e");
   await page.waitForTimeout(200);
   const villageText = await textNow();
-  assert(villageText.some(t => /Old Tobin|shards fell all over the vale/i.test(t)),
+  assert(villageText.some(t => /Old Tobin:\s*|shards fell all over the vale/i.test(t)),
     "E on nearby NPC should render actual interaction");
   await screenshot("03-village-live");
   log.push({ completedFirstQuest: atVillage.quest, coins:atVillage.p.coins, villageText });
