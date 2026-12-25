@@ -228,7 +228,7 @@ def verify_browser(chrome, capture_dir=None):
             unchanged(snapshot(), mouse)
             # Screenshot poses must not overwrite the live journey.
             if width == 1280:
-                poses = ["village", "drive", "map", "warden", "eastreach", "passage", "waybill", "lighthouse"]
+                poses = ["opening", "village", "drive", "map", "warden", "eastreach", "passage", "waybill", "lighthouse"]
                 for pose in poses:
                     page.goto(f"{uri}?shot={pose}")
                     page.wait_for_function("window.__qaFrames.length >= 10", timeout=12000)
