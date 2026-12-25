@@ -5,9 +5,34 @@ import { LANDMARKS, HOUSES, TREES, ROCKS, ROAD, ROAD_NORTH, ROAD_WEST,
   SEA, biomeAt, inWater } from "./world.js";
 import { EAST_ROADS, LOCK_SPAN } from "./eastreach.js";
 import { clearScenicSpace } from "./scenic-art.js";
+import { skyAt } from "./atmosphere.js";
 
 const TAU=Math.PI*2;
 const ROAD_LIST=[ROAD,ROAD_NORTH,ROAD_WEST,...EAST_ROADS];
+let castLength=.43;
+function litScenery(scene,sky) {
+  const cache=new Map();
+  function color(c) {
+    if(typeof c==="string"){
+      if(!/^#[0-9a-f]{6}$/i.test(c))return c;
+      if(cache.has(c))return cache.get(c);
+      const rgb=parseInt(c.slice(1),16),warm=sky.gold,night=sky.night;
+      const vals=[rgb>>16&255,rgb>>8&255,rgb&255]
+        .map((n,i)=>Math.round(Math.min(255,Math.max(0,n*(1-night*.42)+[17,5,-13][i]*warm+[7,12,24][i]*night))));
+      const result="#"+vals.map(n=>n.toString(16).padStart(2,"0")).join("");
+      cache.set(c,result);return result;
+    }
+    if(Array.isArray(c))return c.map(color);
+    if(c&&typeof c==="object")return Object.fromEntries(Object.entries(c).map(([k,v])=>[k,color(v)]));
+    return c;
+  }
+  return { ...scene,
+    poly:(pts,c,stroke=null)=>scene.poly(pts,color(c),stroke?color(stroke):stroke),
+    box:(x,y,z,w,d,h,c)=>scene.box(x,y,z,w,d,h,color(c)),
+    cone:(x,y,z,r,h,c,n)=>scene.cone(x,y,z,r,h,color(c),n),
+    line:(pts,c,w)=>scene.line(pts,color(c),w),
+  };
+}
 function hash(x,y,s=0){
   let n=Math.imul(x|0,374761393)+Math.imul(y|0,668265263)+Math.imul(s|0,1274126177);
   n=Math.imul(n^n>>>13,1274126177);
@@ -67,12 +92,23 @@ function cylinder(scene,x,y,z,r,h,color,sides=8,topR=r,cap=true){
   if(cap)scene.poly(tops,shade(color,1.11,3));
 }
 function shadow(scene,x,y,r,d=r*.73,h=24){
+  // The sun's azimuth is consistent in world space; shadows lengthen
+  // at dawn/dusk and contract when the day-phase sun climbs.
+  const length=h*castLength, angle=.69;
+  const ux=Math.cos(angle),uy=Math.sin(angle),vx=-uy,vy=ux;
   const points=[];
-  for(let i=0;i<8;i++){
-    const a=i*TAU/8;
-    points.push([x+h*.28+Math.cos(a)*r,y+h*.24+Math.sin(a)*d,.8]);
+  for(let i=0;i<10;i++){
+    const a=i*TAU/10;
+    const along=length*.48+Math.cos(a)*(r+length*.45);
+    const cross=Math.sin(a)*d*.72;
+    points.push([x+ux*along+vx*cross,y+uy*along+vy*cross,.8]);
   }
-  scene.poly(points,"rgba(27,51,47,.22)");
+  scene.poly(points,"rgba(30,49,44,.26)");
+  const contact=[];
+  for(let i=0;i<7;i++){
+    const a=i*TAU/7;contact.push([x+Math.cos(a)*r*.56,y+Math.sin(a)*d*.53,1]);
+  }
+  scene.poly(contact,"rgba(17,43,36,.14)");
 }
 function timberFrame(scene,x,y,z,w,d,h,roof){
   const a=x-w/2,b=x+w/2,c=y-d/2,e=y+d/2;
@@ -204,13 +240,26 @@ function stoneFountain(scene,x,y){
   cylinder(scene,x,y,80,4.3,7,"#d3b66b",6);
 }
 function lighthouse(scene,cam,x,y,state,t){
-  shadow(scene,x,y,47,35,160);
-  cylinder(scene,x,y,0,42,6,"#c1b99c",10);
-  cylinder(scene,x,y,6,34,7,"#9a9e8c",10);
-  let z=13,r=23;
+  shadow(scene,x,y,63,48,200);
+  cylinder(scene,x,y,0,65,5,"#a1ac9e",10);
+  cylinder(scene,x,y,5,58,6,"#d0c5a9",10);
+  cylinder(scene,x,y,11,43,6,"#b3b6a1",10);
+  cylinder(scene,x,y,17,34,7,"#a0a58f",10);
+  // Low masonry retaining wall, open toward the Lantern Road.
+  for(let i=0;i<10;i++){
+    const a=(i+.5)*TAU/10;
+    if(Math.sin(a)>.45)continue;
+    const b=(i+1.5)*TAU/10;
+    scene.poly([[x+Math.cos(a)*58,y+Math.sin(a)*58,6],[x+Math.cos(b)*58,y+Math.sin(b)*58,6],
+      [x+Math.cos(b)*58,y+Math.sin(b)*58,16],[x+Math.cos(a)*58,y+Math.sin(a)*58,16]],"#a3a58f");
+    scene.poly([[x+Math.cos(a)*54,y+Math.sin(a)*54,16],[x+Math.cos(b)*54,y+Math.sin(b)*54,16],
+      [x+Math.cos(b)*58,y+Math.sin(b)*58,16],[x+Math.cos(a)*58,y+Math.sin(a)*58,16]],"#e0d6b6");
+  }
+  for(let i=0;i<4;i++)scene.box(x,y+63-i*9,0,28,11,3+i*3,daylight("#bdbda0"));
+  let z=24,r=24;
   for(let i=0;i<5;i++){
-    const r2=r-2.0;cylinder(scene,x,y,z,r,25,i%2?"#b85f49":"#e6dbc3",8,r2,false);
-    z+=25;r=r2;
+    const r2=r-2.0;cylinder(scene,x,y,z,r,29,i%2?"#b85f49":"#e6dbc3",8,r2,false);
+    z+=29;r=r2;
     if(distance(cam,x,y)<650&&i>0){
       for(let side=0;side<4;side++){
         const a=side*TAU/4;
@@ -250,18 +299,19 @@ function bellTower(scene,cam,x,y){
   scene.cone(x,y,z+30,34,29,["#97baad","#649989","#3f786a","#4d897b","#a3c5ac","#a9c8b2"],6);
   scene.label("Watchtower of Bells",x,y,z+65);
 }
-function ferryHarbor(scene,cam,x,y,t){
+function ferryHarbor(scene,cam,x,y,t,hero){
   shadow(scene,x,y,75,35,58);
-  const beamZ=76;
+  const beamZ=76,rr=beamZ+8;
+  if(!blocksCourier(cam,hero,x,y,68,108)){
   for(const dx of [-40,40]){
     scene.box(x+dx,y,0,9,12,beamZ,daylight("#83704e"));
     scene.box(x+dx,y,0,19,21,6,daylight("#a29c80"));
   }
   scene.box(x,y,beamZ,100,25,8,daylight("#786047"));
-  const rr=beamZ+8;
   scene.poly([[x-58,y-18,rr],[x+58,y-18,rr],[x+50,y,rr+20],[x-50,y,rr+20]],"#719b8b");
   scene.poly([[x-50,y,rr+20],[x+50,y,rr+20],[x+58,y+18,rr],[x-58,y+18,rr]],"#4e8277");
   cylinder(scene,x,y,49,10,17,"#dbad59",8,6);
+  }
   // Planked wharf connects the shore to genuine shallow water.
   for(let yy=2185;yy<SEA.y+90;yy+=13){
     scene.box(x,yy,0,64,12.5,5,daylight((yy%3)?"#b2966f":"#9d805c"));
@@ -457,6 +507,9 @@ function groundTufts(scene,cam,hero){
 
 export function queueVistaScenery(scene,cam,state,t){
   const hero=state.player;
+  const sky=skyAt(state.dayPhase);
+  castLength=.30+.82*sky.gold;
+  scene=litScenery(scene,sky);
   // Cull both by camera frustum and depth. Preserve near detail while
   // limiting the visible distant forest to representative low-LOD trees.
   HOUSES.forEach(([x,y,roof],i)=>{
@@ -475,7 +528,7 @@ export function queueVistaScenery(scene,cam,state,t){
   for(const place of LANDMARKS){
     const {x,y,kind}=place;
     if(!visible(cam,x,y,kind==="harbor"?220:135,225))continue;
-    if(kind==="harbor"){if(!blocksCourier(cam,hero,x,y,68,108))ferryHarbor(scene,cam,x,y,t);}
+    if(kind==="harbor")ferryHarbor(scene,cam,x,y,t,hero);
     else if(kind==="village"){if(!blocksCourier(cam,hero,x,y,45,89))stoneFountain(scene,x,y);scene.label(place.name,x,y,105);}
     else if(kind==="lighthouse")lighthouse(scene,cam,x,y,state,t);
     else if(kind==="tower")bellTower(scene,cam,x,y);

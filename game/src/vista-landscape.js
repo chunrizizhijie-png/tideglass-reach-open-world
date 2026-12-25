@@ -19,6 +19,11 @@ function hash(a,b,c=0) {
   return ((n^n>>>16)>>>0)/4294967295;
 }
 function clamp(v,lo,hi) { return Math.max(lo,Math.min(hi,v)); }
+function mixColor(a,b,t){
+  const aa=parseInt(a.slice(1),16),bb=parseInt(b.slice(1),16),u=clamp(t,0,1);
+  const rgb=[16,8,0].map(n=>Math.round((aa>>n&255)*(1-u)+(bb>>n&255)*u));
+  return "#"+rgb.map(n=>n.toString(16).padStart(2,"0")).join("");
+}
 function path(ctx, pts, closed=true) {
   ctx.beginPath();
   pts.forEach(([x,y],i)=>i?ctx.lineTo(x,y):ctx.moveTo(x,y));
@@ -65,14 +70,14 @@ function paintSkyMountains(ctx,cam,sky) {
     for(let sx=-step;sx<w+step;sx+=step)points.push([sx,ridge(angleAt(sx),layer)]);
     points.push([w+step,ridge(angleAt(w+step),layer)]);
     ctx.save();ctx.globalAlpha=1-.44*sky.night;
-    fill(ctx,[[points[0][0],layer.base],...points,[points.at(-1)[0],layer.base]],layer.color);
+    fill(ctx,[[points[0][0],layer.base],...points,[points.at(-1)[0],layer.base]],mixColor(layer.color,"#c5a99c",sky.gold*.24));
     for(let i=2;i<points.length-2;i++){
       const [x,y]=points[i];
       if(y>points[i-1][1]||y>points[i+1][1]||y>layer.base-layer.height*.14)continue;
       const left=points[Math.max(0,i-5)],right=points[Math.min(points.length-1,i+5)];
       const toeX=x+(right[0]-x)*.74;
       const toeY=Math.min(layer.base, y+(layer.base-y)*.86);
-      fill(ctx,[[x,y],right,[toeX,toeY]],layer.face);
+      fill(ctx,[[x,y],right,[toeX,toeY]],mixColor(layer.face,"#f6d5ac",sky.gold*.58));
       if(layer.salt===6&&y<layer.base-layer.height*.48){
         fill(ctx,[[x,y],left,[x-5,y+16],[x+9,y+20],right],
           "#e3e3d7a1");
@@ -86,16 +91,18 @@ export function drawVistaSky(ctx,cam,state,t) {
   const sky=skyAt(state.dayPhase);
   const {w,h,horizon}=cam;
   const day=ctx.createLinearGradient(0,0,0,horizon+45);
-  day.addColorStop(0,"#448da9");day.addColorStop(.42,"#7fbdca");day.addColorStop(1,"#ffe1ac");
+  day.addColorStop(0,mixColor("#448da9","#596c92",sky.gold));
+  day.addColorStop(.40,mixColor("#87bec7","#b6aab1",sky.gold*.72));
+  day.addColorStop(.78,mixColor("#c6d5c3","#edb38e",sky.gold));
+  day.addColorStop(1,mixColor("#ffe1ac","#ffb471",sky.gold*.92));
   ctx.fillStyle=day;ctx.fillRect(0,0,w,horizon+50);
   // A warm directional sun: azimuth remains stable as the camera orbits.
-  const sunPhase=state.dayPhase;
   const sunX=w*.74+Math.sin(cam.yaw-.6)*w*.29;
-  const sunY=horizon*.30+Math.abs(Math.cos(sunPhase*TAU))*h*.09;
+  const sunY=horizon*clamp(.83-.52*Math.sqrt(Math.max(0,sky.sun)),.20,.80);
   const halo=ctx.createRadialGradient(sunX,sunY,4,sunX,sunY,h*.18);
-  halo.addColorStop(0,"rgba(255,237,180,.65)");halo.addColorStop(1,"rgba(255,237,180,0)");
+  halo.addColorStop(0,"rgba(255,230,154,"+(.62+sky.gold*.22)+")");halo.addColorStop(1,"rgba(255,205,131,0)");
   ctx.fillStyle=halo;ctx.fillRect(sunX-h*.18,sunY-h*.18,h*.36,h*.36);
-  ellipse(ctx,sunX,sunY,h*.032,h*.032,"#fff1c0");
+  ellipse(ctx,sunX,sunY,h*(.030+.008*sky.gold),h*(.030+.008*sky.gold),mixColor("#fff3cb","#ffe4aa",sky.gold));
   // Softly lit procedural coastal clouds in angular bands, not screen noise.
   for(let i=0;i<8;i++){
     const fraction=((i*.183+cam.yaw/TAU*.6+t*.000003)%1+1)%1;
@@ -263,15 +270,17 @@ export function drawVistaLandscape(ctx,cam,state,t) {
   }
   // Aerial perspective recedes into the skyline, hiding distant sampling
   // artifacts and tying the world to the layered mountain panorama.
-  const haze=ctx.createLinearGradient(0,horizon,0,horizon+Math.max(100,(h-horizon)*.48));
-  haze.addColorStop(0,"#bdcebbdc");haze.addColorStop(.26,"#e4dcb357");haze.addColorStop(1,"#a9c6b300");
-  ctx.fillStyle=haze;ctx.fillRect(0,horizon+2,w,h-horizon);
   const sky=skyAt(state.dayPhase);
+  const haze=ctx.createLinearGradient(0,horizon,0,horizon+Math.max(100,(h-horizon)*.48));
+  haze.addColorStop(0,mixColor("#bdcebb","#f3cda0",sky.gold*.65)+"dc");
+  haze.addColorStop(.26,mixColor("#b9d1ba","#e4ceaa",sky.gold*.60)+"57");
+  haze.addColorStop(1,"#a9c6b300");
+  ctx.fillStyle=haze;ctx.fillRect(0,horizon+2,w,h-horizon);
   if(sky.night>.005){
     ctx.fillStyle="rgba(27,42,72,"+(sky.night*.39)+")";
     ctx.fillRect(0,horizon,w,h-horizon);
   } else {
-    ctx.fillStyle="rgba(255,213,148,"+(.060+sky.gold*.11)+")";
+    ctx.fillStyle="rgba(255,198,113,"+(.048+sky.gold*.14)+")";
     ctx.fillRect(0,horizon,w,h-horizon);
   }
 }
