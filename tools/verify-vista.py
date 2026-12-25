@@ -164,6 +164,8 @@ def main(chrome, capture_dir, quick=False):
             legacy3=load(legacy)
             assert legacy3["parts"]["encounters"]["serial"]==0
             assert legacy3["parts"]["marsh-chimes"]["stage"]==0
+            if "tideglass-echo" in legacy3["parts"]:
+                assert legacy3["parts"]["tideglass-echo"]=={"stage":0}
             original=load(full)
             bad=copy.deepcopy(full);bad["p"]["coins"]=999999;bad["parts"]["marsh-chimes"]["stage"]=11
             put(bad);key("l");same_core(snap(),original)
@@ -210,6 +212,37 @@ def main(chrome, capture_dir, quick=False):
             closebook()
 
             if width==1280:
+                # The optional new memory-trail mechanic is stored in the
+                # same v1 checkpoint (older v1 saves default to stage 0).
+                if "tideglass-echo" in legacy3["parts"]:
+                    echo=copy.deepcopy(full)
+                    echo["p"].update(x=700,y=2160)
+                    echo["parts"]["tideglass-echo"]={"stage":0}
+                    openbook();load(echo);closebook()
+                    key("h");openbook();active=snap()
+                    assert active["parts"]["tideglass-echo"]["stage"]==1,"H did not reveal Echo"
+                    closebook();capture("echo-active-3d")
+                    key("v");current("2d");openbook()
+                    switched=snap()
+                    assert switched["parts"]["tideglass-echo"]["stage"]==1
+                    # Exercise resume on a legitimate progressed save beside
+                    # the final ring. Walking the last few feet pays once.
+                    final=copy.deepcopy(full)
+                    final["p"].update(x=1150,y=1710)
+                    final["parts"]["tideglass-echo"]={"stage":3}
+                    load(final);closebook();page.wait_for_timeout(450)
+                    openbook();paid=snap()
+                    assert paid["parts"]["tideglass-echo"]["stage"]==4
+                    assert paid["p"]["coins"]==final["p"]["coins"]+18
+                    malformed=copy.deepcopy(paid)
+                    malformed["p"]["coins"]=999999
+                    malformed["parts"]["tideglass-echo"]["stage"]=99
+                    put(malformed);key("l");same_core(snap(),paid)
+                    closebook();key("v");current("3d");key("h")
+                    openbook();again=snap()
+                    assert again["p"]["coins"]==paid["p"]["coins"],"Echo reward paid twice"
+                    assert again["parts"]["tideglass-echo"]["stage"]==4
+                    closebook()
                 # Real player interaction and shared combat state in both views.
                 for view in ("3d","2d"):
                     current(view)
@@ -240,9 +273,13 @@ def main(chrome, capture_dir, quick=False):
                     key("e");openbook();board=snap()
                     assert board["p"]["riding"]==kind,f"did not board {kind}"
                     close_coords(board["p"],board[kind])
-                    closebook();hold("w",1000)
+                    closebook()
+                    page.keyboard.down("w");page.keyboard.down("d")
+                    page.wait_for_timeout(1000)
+                    page.keyboard.up("d");page.keyboard.up("w")
                     openbook();driven=snap()
                     assert displacement(driven[kind],board[kind])>5,f"{kind} throttle did not move"
+                    assert abs(driven[kind]["angle"]-board[kind]["angle"])>.01,f"{kind} steering did not turn"
                     close_coords(driven["p"],driven[kind])
                     if capture_dir:
                         closebook();capture(f"{kind}-3d-live");openbook()
