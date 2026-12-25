@@ -28,7 +28,7 @@ node serve.ts   # then open http://localhost:8080
 Screenshot deep links (same file, query parameters): `?shot=village`,
 `?shot=drive`, `?shot=map`, `?shot=warden` — see `shots.json`. Extra
 poses: `?shot=eastreach`, `?shot=passage`, `?shot=waybill`,
-`?shot=lighthouse`.
+`?shot=lighthouse`, `?shot=opening` (the same fresh-start scene).
 
 ## First 30 seconds
 
