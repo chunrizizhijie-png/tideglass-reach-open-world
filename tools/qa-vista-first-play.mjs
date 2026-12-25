@@ -92,6 +92,11 @@ function objective(s){
   return village;
 }
 function heading(p,target){return Math.atan2(target.y-p.y,target.x-p.x);}
+function cameraGoal(state){
+  const target=objective(state);
+  const route=guidancePath(state.p,target);
+  return route.find((p,i)=>i>0 && gap(state.p,p)>70) || target;
+}
 let yaw;
 function stepKeys(p,destination,baseYaw){
   const dx=destination.x-p.x,dy=destination.y-p.y;
@@ -104,7 +109,7 @@ function stepKeys(p,destination,baseYaw){
 async function walkTo(destination,radius,maxSteps=22){
   let s=await snapshot();
   for(let i=0;i<maxSteps && gap(s.p,destination)>radius;i++){
-    const goal=objective(s);
+    const goal=cameraGoal(s);
     // Camera auto-follows its active goal. Estimate its bearing from the
     // observed last movement and nudge toward the actual goal when far away.
     if(yaw==null)yaw=heading(s.p,goal);
@@ -211,7 +216,7 @@ try{
   await hold(["w"],250);await page.keyboard.press("m");
   const afterMap=await snapshot();
   assert(gap(afterSky.p,afterMap.p)<1,"A map modal leaked movement input");
-  yaw=heading(afterMap.p,village);
+  yaw=heading(afterMap.p,cameraGoal(afterMap));
   for(const p of route.slice(1,-1))await walkTo(p,57);
   const arrived=await walkTo(village,135);
   assert(arrived.quest>=1 && arrived.p.coins>=10,"Main village story did not complete after real 3D travel");
