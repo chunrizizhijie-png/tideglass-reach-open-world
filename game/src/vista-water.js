@@ -27,11 +27,11 @@ function drawRipple(ctx,a,b,c,alpha,width,night){
   ctx.lineWidth=width;ctx.lineCap="round";ctx.stroke();
 }
 export function drawVistaWater(ctx,cam,sky,phase,t,sun){
-  const range=1250,nearX=cam.heroX,nearY=cam.heroY;
+  const range=1150,nearX=cam.heroX,nearY=cam.heroY;
   // Work only over nearby water cells. Broad ripples in distant scenery
   // are already part of the cached perspective terrain atlas.
   let drawn=0;
-  const dx=72,dy=39, clock=t*.001;
+  const dx=82,dy=43, clock=t*.001;
   const north=Math.floor((nearY-range)/dy),south=Math.ceil((nearY+range)/dy);
   const west=Math.floor((nearX-range)/dx),east=Math.ceil((nearX+range)/dx);
   ctx.save();

@@ -95,10 +95,12 @@ function paintRidgeline(ctx,cam,sky,j){
   ctx.save();ctx.beginPath();outline.forEach(([x,y],i)=>i?ctx.lineTo(x,y):ctx.moveTo(x,y));ctx.closePath();ctx.clip();
   for(let i=6;i<pts.length-6;i++){
     const [x,y]=pts[i],extent=bottom-y;
-    if(y>horizon-h*l.height*.18)continue;
+    if(y>horizon-h*l.height*.18||y>=pts[i-1][1]||y>=pts[i+1][1])continue;
     // Only prominent summits get major faces. Small intervening shoulders
     // inherit the gradient; this prevents a repetitive chevron skyline.
-    if(pts.slice(i-5,i+6).some(([_,yy],q)=>q!==5&&yy<=y))continue;
+    let major=true;
+    for(let k=i-5;k<=i+5;k++)if(k!==i&&pts[k][1]<=y){major=false;break;}
+    if(!major)continue;
     const az=cam.yaw+Math.atan((x-cam.cx)/cam.focal),cell=Math.floor(mod(az,TAU)*79);
     const left=Math.max(0,i-Math.round(7+hash(cell,l.seed,8)*10));
     const right=Math.min(pts.length-1,i+Math.round(8+hash(cell,l.seed,9)*11));

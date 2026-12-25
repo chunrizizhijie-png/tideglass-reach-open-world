@@ -10,7 +10,7 @@ import { drawCoastalPanorama, sunPosition } from "./vista-horizon.js";
 import { drawVistaWater } from "./vista-water.js";
 
 const TAU = Math.PI * 2;
-const TEX_SCALE = .42;
+const TEX_SCALE = .37;
 const BORDER = 1800;
 const BOUNDS = { x:-BORDER, y:-BORDER, w:WORLD.w+2*BORDER, h:WORLD.h+2*BORDER };
 let groundTexture = null;
@@ -242,18 +242,23 @@ export function drawVistaLandscape(ctx,cam,state,t) {
       // Colour the analytical ground plane to infinity before painting the
       // finite atlas. The distant shoreline now converges continuously on
       // the coast's real vanishing point instead of ending at a square.
-      const leftY=p.y-(q.y-p.y),rightY=q.y;
+      const leftX=2*p.x-q.x,leftY=2*p.y-q.y,rightY=q.y;
       const depth=Math.hypot(p.x-cam.x,p.y-cam.y);
-      const fog=clamp((depth-1700)/2000,0,1);
-      const {land,water}=farPalette[Math.round(fog*16)];
-      ctx.fillStyle=land;ctx.fillRect(0,row,w,band+.15);
-      if(leftY>=SEA.y&&rightY>=SEA.y){
-        ctx.fillStyle=water;ctx.fillRect(0,row,w,band+.15);
-      }else if((leftY>=SEA.y)!==(rightY>=SEA.y)){
-        const edge=clamp((SEA.y-leftY)/(rightY-leftY),0,1)*w;
-        ctx.fillStyle=water;
-        if(leftY>=SEA.y)ctx.fillRect(0,row,edge,band+.15);
-        else ctx.fillRect(edge,row,w-edge,band+.15);
+      // Nearby strips are opaque and entirely covered by the atlas. Paint
+      // the infinite fallback only where a strip fades or reaches an edge.
+      const inside=(x,y)=>x>BOUNDS.x+8&&x<BOUNDS.x+BOUNDS.w-8&&y>BOUNDS.y+8&&y<BOUNDS.y+BOUNDS.h-8;
+      if(depth>2000||!inside(leftX,leftY)||!inside(q.x,q.y)){
+        const fog=clamp((depth-1700)/2000,0,1);
+        const {land,water}=farPalette[Math.round(fog*16)];
+        ctx.fillStyle=land;ctx.fillRect(0,row,w,band+.15);
+        if(leftY>=SEA.y&&rightY>=SEA.y){
+          ctx.fillStyle=water;ctx.fillRect(0,row,w,band+.15);
+        }else if((leftY>=SEA.y)!==(rightY>=SEA.y)){
+          const edge=clamp((SEA.y-leftY)/(rightY-leftY),0,1)*w;
+          ctx.fillStyle=water;
+          if(leftY>=SEA.y)ctx.fillRect(0,row,edge,band+.15);
+          else ctx.fillRect(edge,row,w-edge,band+.15);
+        }
       }
       const ux=(q.x-p.x)/(w*.5),uy=(q.y-p.y)/(w*.5);
       const vx=next.x-prev.x,vy=next.y-prev.y;
