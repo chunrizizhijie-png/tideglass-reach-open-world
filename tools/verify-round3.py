@@ -100,7 +100,7 @@ def browser_fixture():
 def verify_browser(chrome, capture_dir=None):
     from playwright.sync_api import sync_playwright
     full, legacy = browser_fixture()
-    uri = (ROOT / "game/index.html").as_uri()
+    uri = (ROOT / "game/index.html").as_uri() + "?view=2d"
     failures, external = [], []
     allowed_tree = (ROOT / "game").resolve()
     # Isolate browser playback: don't instantiate any audio synthesis while
@@ -230,7 +230,7 @@ def verify_browser(chrome, capture_dir=None):
             if width == 1280:
                 poses = ["opening", "village", "drive", "map", "warden", "eastreach", "passage", "waybill", "lighthouse"]
                 for pose in poses:
-                    page.goto(f"{uri}?shot={pose}")
+                    page.goto(f"{uri}&shot={pose}")
                     page.wait_for_function("window.__qaFrames.length >= 10", timeout=12000)
                     assert saved() == mouse, f"shot={pose} overwrote the real save"
                     if capture_dir:
