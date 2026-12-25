@@ -62,6 +62,7 @@ and save. Open `?view=2d` to start with the top-down view directly.
 | T, then 1–5 | Windpost route book; sailwing back to a mast you visited on foot |
 | K / L (in route book) | Save / load your journey in this browser |
 | G | Join a living-world encounter (tidal salvage, caravan escort, starglow watch) |
+| H | Invoke Tideglass Echo near Saltshore after collecting a shard; follow three violet memories |
 | M | Full map of the Reach with every landmark labelled |
 | Q | Quest log (also tracks the marsh-chime riddle) |
 | U / [ ] | Sound effects on/off and volume (material footsteps, hits, shards) |
@@ -94,6 +95,7 @@ and save. Open `?view=2d` to start with the top-down view directly.
 - **Travel**: sail-cart (fast on roads) and ferry skiff with momentum
   handling, five discoverable windposts with animated sailwing returns,
   and a manual local save (K/L in the route book).
+- **Tideglass Echo**: recover the lost courier’s memories from three real lantern waypoints; activate H near Saltshore after finding a shard, follow violet beacons, earn 18 coins and restored stamina once.
 - **Living world**: timed tidal-salvage, caravan-escort and starglow
   encounters at six sites (green map markers, G to join), plus the
   Lost Waybill marsh-chime riddle — read the dockside clues, ring three
