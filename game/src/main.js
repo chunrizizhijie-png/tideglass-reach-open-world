@@ -86,7 +86,7 @@ export function makeState() {
     tideglassEcho: newEcho(),
     lit: false,
     won: false,
-    dayPhase: 0.22,
+    dayPhase: 0.16,
     message: "Mara: “That tideglass washed ashore when our lighthouse went dark.”",
     messageUntil: 0,
     dialogue: null,
@@ -622,6 +622,7 @@ const SHOT_POSES = {
   // Reproducible view of a legitimate fresh journey after collecting shard
   // 21 and invoking the same H action available in normal play.
   echo(hero) {
+    state.dayPhase = 0.16;
     const first = state.shards.find(shard => shard.id === 21);
     hero.x = first.x; hero.y = first.y;
     first.taken = true; state.collected = 1;
@@ -695,8 +696,9 @@ const SHOT_POSES = {
     say("The whole Reach: snow, pinewood, lake, dunes, marsh and sea.", 60);
   },
   lighthouse(hero) {
-    hero.x = 2960;
-    hero.y = 2030;
+    state.dayPhase = 0.58;
+    hero.x = 3050;
+    hero.y = 2080;
     state.questIndex = 7;
     state.collected = 21;
     hero.coins = 320;
