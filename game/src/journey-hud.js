@@ -132,8 +132,9 @@ function controlStrip(ctx, view, layout, viewState, state) {
   const w = Math.min(view.w - x * 2, opening ? 390 : 600);
   const y = view.h - 48;
   box(ctx, x, y, w, 36, 10, "rgba(12,32,38,.89)", "rgba(188,221,211,.35)");
+  const perspective = viewState.vistaMode === "3d";
   line(ctx, opening ? "WASD / arrows Walk  •  Hold mouse Move" : "WASD Move   •   E Interact   •   M Map   •   Q Journal   •   Space Attack", x + 12, y + 15, 12, INK, 800, w - 24);
-  line(ctx, opening ? "E Talk  •  Shift Sprint  •  M Map  •  Q Journal" : "Shift Sprint   Z Dodge   X Pulse   T Travel   G Event   B Cargo", x + 12, y + 29, 10, MUTED, 650, w - 24);
+  line(ctx, perspective ? (opening ? "V Chart view  •  , . Orbit  •  E Talk  •  M Map" : "V Chart view  •  , . Orbit  •  Z Dodge  •  X Pulse  •  T Travel  •  B Cargo") : (opening ? "V Vista view  •  E Talk  •  Shift Sprint  •  M Map" : "V Vista view  •  Shift Sprint  •  Z Dodge  •  X Pulse  •  T Travel  •  G Event"), x + 12, y + 29, 10, MUTED, 650, w - 24);
 }
 
 function messageBanner(ctx, view, state, layout, now) {

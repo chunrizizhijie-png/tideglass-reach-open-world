@@ -12,7 +12,7 @@ saltshore sea — on foot, by sail-cart, ferry skiff and sailwing, gather the
 fallen tideglass shards, ring the marsh bells, work the Shore Ledger, face
 the Stone Warden in the Sunken Court, and relight the lighthouse.
 
-![Lanternwick Village and the golden quest route](screenshots/01-lanternwick-village.jpg)
+![Tideglass Echo – a golden coastal road and violet memory trail](screenshots/01-tideglass-echo.jpg)
 
 ## Run it
 
@@ -25,10 +25,11 @@ disk; regenerate it with `node tools/build-file-entry.mjs` after editing
 node serve.ts   # then open http://localhost:8080
 ```
 
-Screenshot deep links (same file, query parameters): `?shot=village`,
+Screenshot deep links (same file, query parameters): `?shot=echo`,
 `?shot=drive`, `?shot=map`, `?shot=warden` — see `shots.json`. Extra
-poses: `?shot=eastreach`, `?shot=passage`, `?shot=waybill`,
-`?shot=lighthouse`, `?shot=opening` (the same fresh-start scene).
+poses: `?shot=village`, `?shot=eastreach`, `?shot=passage`, `?shot=waybill`,
+`?shot=lighthouse`, `?shot=opening` (the same fresh-start scene), and
+`?shot=echo` (the real post-collection H interaction).
 
 ## First 30 seconds
 
@@ -43,9 +44,17 @@ local procedural canvas rendering; no external files or services are needed.
 
 ## How to play
 
+The default **Vista** mode is a real third-person perspective over the same
+world and quest simulation. WASD / arrows move relative to the chase camera,
+hold the mouse on visible ground to walk toward it, and comma/period orbit the
+camera. Press **V** at any time outside an overlay to switch to the original
+top-down view (world-axis controls); both views share the same hero, quests
+and save. Open `?view=2d` to start with the top-down view directly.
+
 | Key | Action |
 |---|---|
 | WASD / arrow keys | Walk (hold mouse to walk toward the cursor) |
+| V / comma / period | Toggle live Vista/chart view / orbit camera left/right |
 | Shift | Sprint (stamina) |
 | E | Talk to people · drive the sail-cart · sail the ferry skiff · work Eastreach stations · hop off |
 | Space / mouse click | Swing your lantern staff (each landed swing lights a spark) |
@@ -54,6 +63,7 @@ local procedural canvas rendering; no external files or services are needed.
 | T, then 1–5 | Windpost route book; sailwing back to a mast you visited on foot |
 | K / L (in route book) | Save / load your journey in this browser |
 | G | Join a living-world encounter (tidal salvage, caravan escort, starglow watch) |
+| H | Invoke Tideglass Echo near Saltshore after collecting a shard; follow three violet memories |
 | M | Full map of the Reach with every landmark labelled |
 | Q | Quest log (also tracks the marsh-chime riddle) |
 | U / [ ] | Sound effects on/off and volume (material footsteps, hits, shards) |
@@ -86,6 +96,7 @@ local procedural canvas rendering; no external files or services are needed.
 - **Travel**: sail-cart (fast on roads) and ferry skiff with momentum
   handling, five discoverable windposts with animated sailwing returns,
   and a manual local save (K/L in the route book).
+- **Tideglass Echo**: recover the lost courier’s memories from three real lantern waypoints; activate H near Saltshore after finding a shard, follow violet beacons, earn 18 coins and restored stamina once.
 - **Living world**: timed tidal-salvage, caravan-escort and starglow
   encounters at six sites (green map markers, G to join), plus the
   Lost Waybill marsh-chime riddle — read the dockside clues, ring three
@@ -98,10 +109,11 @@ local procedural canvas rendering; no external files or services are needed.
 
 ## Layout
 
-- `game/index.html` + 18 ES modules in `game/src/` (`world`, `eastreach`,
+- `game/index.html` + modular ES sources in `game/src/` (`world`, `eastreach`,
   `render`, `atmosphere`, `east-art`, `combat`, `combat-art`, `activities`,
   `trade-render`, `travel-motion`, `travel`, `travel-checkpoint`, `sfx`,
-  `music`, `encounters`, `encounter-art`, `marsh-chimes`, `main`);
+  `music`, `encounters`, `encounter-art`, `marsh-chimes`, `main`, and the
+  perspective camera, scene painter, terrain, scenery and actor modules);
   `game/file-entry.min.js` is generated from them for direct file opening
 - `main.ts` — Node 22 entry: copies `game/` + `screenshots/` to `/output`
   and writes `dossier.json` via `vendor/makefun-game.ts` (kit file, unchanged)
