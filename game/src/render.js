@@ -14,6 +14,7 @@ import { drawEncounterWorld, markEncounterMap } from "./encounter-art.js";
 import { EAST_ROADS } from "./eastreach.js";
 import { drawEastGround, drawEastBridge, drawEastChart, drawEastSite } from "./east-art.js";
 import { drawChimeWorld } from "./marsh-chimes.js";
+import { guidancePath } from "./quest-guidance.js";
 
 // HOUSES is re-exported indirectly through settlement painting; referencing it
 // here keeps the world module surface this renderer was built against.
@@ -616,29 +617,39 @@ function paintSkiff(ctx, boat, cam, t) {
 function paintObjectiveRoute(ctx, cam, state, t) {
   const goal = state.objective;
   if (!goal) return;
-  const fromX = state.player.x - cam.x;
-  const fromY = state.player.y - cam.y;
+  const points = guidancePath(state.player, goal);
   const toX = goal.x - cam.x;
   const toY = goal.y - cam.y;
 
   ctx.save();
-  ctx.strokeStyle = "rgba(255,209,102,.95)";
-  ctx.lineWidth = 5;
-  ctx.setLineDash([16, 14]);
-  ctx.lineDashOffset = -t / 40;
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
   ctx.beginPath();
-  ctx.moveTo(fromX, fromY - 10);
-  ctx.quadraticCurveTo((fromX + toX) / 2, Math.min(fromY, toY) - 90, toX, toY - 30);
+  points.forEach((p, i) => i === 0
+    ? ctx.moveTo(p.x - cam.x, p.y - cam.y)
+    : ctx.lineTo(p.x - cam.x, p.y - cam.y));
+  // A dark keyline remains visible against pale sand/snow and moonlit water.
+  ctx.strokeStyle = "rgba(43,37,20,.72)";
+  ctx.lineWidth = 7.5;
+  ctx.stroke();
+  ctx.strokeStyle = "rgba(255,223,126,.98)";
+  ctx.lineWidth = 4.2;
+  ctx.setLineDash([12, 13]);
+  ctx.lineDashOffset = -t / 35;
   ctx.stroke();
   ctx.setLineDash([]);
 
-  ctx.strokeStyle = INK.gold;
-  ctx.lineWidth = 4;
+  ctx.fillStyle = "rgba(255,216,106,.13)";
+  ctx.strokeStyle = "#ffe39a";
+  ctx.lineWidth = 2.2;
   ctx.beginPath();
-  ctx.arc(toX, toY - 30, 26 + Math.sin(t / 320) * 7, 0, TAU);
+  ctx.arc(toX, toY, 15 + Math.sin(t / 320) * 3, 0, TAU);
+  ctx.fill();
   ctx.stroke();
-  ctx.fillStyle = INK.gold;
-  polygon(ctx, [[toX, toY - 86], [toX + 15, toY - 58], [toX - 15, toY - 58]]);
+  ctx.fillStyle = "#342c1f";
+  polygon(ctx, [[toX, toY - 28], [toX + 8, toY - 18], [toX, toY - 8], [toX - 8, toY - 18]]);
+  ctx.fillStyle = "#ffe39a";
+  polygon(ctx, [[toX, toY - 25], [toX + 5, toY - 18], [toX, toY - 11], [toX - 5, toY - 18]]);
   ctx.restore();
 }
 
@@ -700,15 +711,23 @@ export function drawMinimap(ctx, x, y, w, h, state, t) {
   drawEastChart(ctx, x, y, scaleX, scaleY);
 
   if (state.objective) {
-    ctx.strokeStyle = INK.gold;
-    ctx.lineWidth = 3;
-    ctx.setLineDash([7, 6]);
-    ctx.lineDashOffset = -t / 60;
+    ctx.save();
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    const points = guidancePath(state.player, state.objective);
     ctx.beginPath();
-    ctx.moveTo(mapX(state.player.x), mapY(state.player.y));
-    ctx.lineTo(mapX(state.objective.x), mapY(state.objective.y));
+    points.forEach((p, i) => i === 0
+      ? ctx.moveTo(mapX(p.x), mapY(p.y))
+      : ctx.lineTo(mapX(p.x), mapY(p.y)));
+    ctx.strokeStyle = "rgba(42,36,22,.8)";
+    ctx.lineWidth = 4.5;
     ctx.stroke();
-    ctx.setLineDash([]);
+    ctx.strokeStyle = "#fff09c";
+    ctx.lineWidth = 2.4;
+    ctx.setLineDash([6, 5]);
+    ctx.lineDashOffset = -t / 60;
+    ctx.stroke();
+    ctx.restore();
   }
 
   ctx.font = "13px system-ui, sans-serif";
@@ -718,6 +737,14 @@ export function drawMinimap(ctx, x, y, w, h, state, t) {
   }
   markEncounterMap(ctx, x, y, w, h, state);
 
+  if (state.objective) {
+    const gx = mapX(state.objective.x), gy = mapY(state.objective.y);
+    ctx.strokeStyle = "#3a3022";
+    ctx.fillStyle = "#fff09c";
+    ctx.lineWidth = 1.7;
+    polygon(ctx, [[gx, gy - 7], [gx + 7, gy], [gx, gy + 7], [gx - 7, gy]]);
+    ctx.stroke();
+  }
   ctx.fillStyle = INK.ember;
   disc(ctx, mapX(state.player.x), mapY(state.player.y), 6);
   ctx.strokeStyle = "#fff";
@@ -725,10 +752,10 @@ export function drawMinimap(ctx, x, y, w, h, state, t) {
   ctx.stroke();
   ctx.restore();
 
-  ctx.strokeStyle = "rgba(255,255,255,.85)";
-  ctx.lineWidth = 2.5;
+  ctx.strokeStyle = "rgba(255,224,157,.85)";
+  ctx.lineWidth = 1.5;
   ctx.beginPath();
   ctx.roundRect(x, y, w, h, 14);
   ctx.stroke();
-  label(ctx, "Tideglass Reach · M for map", x + w / 2, y + 22, "#fff", 14, true);
+  label(ctx, w > 170 ? "N ↑  ·  M  CHART" : "M  CHART", x + w / 2, y + 16, "#fff5d7", 11, true);
 }

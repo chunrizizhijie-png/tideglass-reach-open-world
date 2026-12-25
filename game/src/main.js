@@ -37,6 +37,7 @@ import { drawEncounterHud } from "./encounter-art.js";
 import {
   newOpening, dismissOpening, advanceOpening, openingGuidance, guidanceTarget,
 } from "./onboarding.js";
+import { drawJourneyHud } from "./journey-hud.js";
 
 /* ---------- small numeric helpers ---------------------------------------- */
 
@@ -521,121 +522,10 @@ function panel(x, y, w, h, radius, fill, stroke, lineWidth = 2) {
   }
 }
 
-function meter(x, y, w, h, fraction, colour, caption) {
-  panel(x, y, w, h, 7, "rgba(255,255,255,.18)");
-  panel(x, y, w * clamp(fraction, 0, 1), h, 7, colour);
-  ctx.fillStyle = "#10203a";
-  ctx.font = "700 11px system-ui, sans-serif";
-  ctx.textAlign = "left";
-  ctx.fillText(caption, x + 8, y + 11);
-}
-
-function wrappedLines(text, x, y, maxWidth, lineHeight) {
-  let line = "";
-  let cursorY = y;
-  for (const word of text.split(" ")) {
-    if (ctx.measureText(line + word).width > maxWidth) {
-      ctx.fillText(line, x, cursorY);
-      line = "";
-      cursorY += lineHeight;
-    }
-    line += word + " ";
-  }
-  ctx.fillText(line, x, cursorY);
-}
-
-function statusPanel(hero) {
-  panel(18, 18, 430, 118, 16, "rgba(13,24,43,.78)", "rgba(255,209,102,.7)");
-  ctx.textAlign = "left";
-  ctx.fillStyle = "#ffd166";
-  ctx.font = "800 25px system-ui, sans-serif";
-  ctx.fillText("✦ Tideglass Reach", 38, 52);
-  ctx.fillStyle = "#eaf2ff";
-  ctx.font = "600 16px system-ui, sans-serif";
-  ctx.fillText(
-    `${biomeAt(hero.x, hero.y).name} · ${state.discovered.size}/${LANDMARKS.length} landmarks`,
-    38,
-    78,
-  );
-  meter(38, 90, 180, 13, hero.hp / hero.maxHp, "#7ee08a", `HP ${Math.round(hero.hp)}`);
-  meter(232, 90, 180, 13, hero.stamina / 100, "#7fd4e8", "Stamina");
-  ctx.fillStyle = "#ffe9b0";
-  ctx.font = "700 16px system-ui, sans-serif";
-  ctx.fillText(`◆ ${state.collected}/24 shards    ● ${hero.coins} coins`, 38, 126);
-}
-
-function questPanel(hero, quest, viewState, relay) {
-  if (!quest && !relay) {
-    panel(canvas.width / 2 - 330, 120, 660, 120, 20, "rgba(13,24,43,.85)", "#ffd166", 3);
-    ctx.textAlign = "center";
-    ctx.fillStyle = "#ffd166";
-    ctx.font = "800 34px system-ui, sans-serif";
-    ctx.fillText("🗼 The lighthouse burns again!", canvas.width / 2, 172);
-    ctx.fillStyle = "#fff";
-    ctx.font = "600 18px system-ui, sans-serif";
-    ctx.fillText(
-      `Free-roam the Reach · ${state.collected}/24 shards · ${hero.coins} coins`,
-      canvas.width / 2,
-      206,
-    );
-    return;
-  }
-
-  const metres = viewState.objective ? Math.round(gap(hero, viewState.objective) / 10) : 0;
-  panel(18, 150, 430, 108, 16, "rgba(13,24,43,.78)", "rgba(127,212,232,.65)");
-  ctx.fillStyle = "#7fd4e8";
-  ctx.font = "800 15px system-ui, sans-serif";
-  ctx.fillText(
-    relay
-      ? `SIDE QUEST · FOG-SIGNAL RELAY ${relay.progress}/3`
-      : `QUEST ${state.questIndex + 1}/${QUESTS.length} · ${quest.title.toUpperCase()}`,
-    38,
-    178,
-  );
-  ctx.fillStyle = "#ffffff";
-  ctx.font = "600 17px system-ui, sans-serif";
-  wrappedLines(relay ? relay.text : quest.text, 38, 203, 392, 21);
-  ctx.fillStyle = "#ffd166";
-  ctx.font = "700 15px system-ui, sans-serif";
-  ctx.fillText(`➤ follow the golden route · ${metres} m`, 38, 248);
-}
-
-function controlsStrip() {
-  panel(
-    18, canvas.height - 58, Math.min(canvas.width - 36, 1040), 42, 12,
-    "rgba(13,24,43,.72)",
-  );
-  ctx.fillStyle = "#dbe9ff";
-  ctx.font = "600 16px system-ui, sans-serif";
-  ctx.textAlign = "left";
-  ctx.fillText(
-    "WASD move | Shift sprint | E interact | Space fight | Z dodge | X pulse | B cargo | G encounters | T windposts | M map | Q quests",
-    36,
-    canvas.height - 31,
-    Math.min(canvas.width - 72, 1004),
-  );
-}
-
-function messageBanner() {
-  if (!state.message || performance.now() >= state.messageUntil + 6000) return;
-  const bannerWidth = Math.min(900, ctx.measureText(state.message).width + 260);
-  panel(
-    canvas.width / 2 - bannerWidth / 2, canvas.height - 128, bannerWidth, 54, 14,
-    "rgba(20,16,8,.82)", "rgba(255,209,102,.8)",
-  );
-  ctx.fillStyle = "#fff3d6";
-  ctx.font = "600 18px system-ui, sans-serif";
-  ctx.textAlign = "center";
-  ctx.fillText(state.message, canvas.width / 2, canvas.height - 94);
-}
-
 function drawHud(t, viewState, relay) {
-  const hero = state.player;
-  statusPanel(hero);
-  questPanel(hero, activeQuest(), viewState, relay);
-  drawMinimap(ctx, canvas.width - 338, 18, 320, 232, viewState, t);
-  controlsStrip();
-  messageBanner();
+  const view = { w: canvas.width, h: canvas.height };
+  const { map } = drawJourneyHud(ctx, view, state, viewState, relay, t);
+  drawMinimap(ctx, map.x, map.y, map.w, map.h, viewState, t);
   if (state.showQuests) drawQuestLog();
   if (state.showMap) drawFullMap(t, viewState);
 }
