@@ -17,6 +17,7 @@ import { drawEastGround, drawEastBridge, drawEastChart, drawEastSite } from "./e
 import { drawChimeWorld } from "./marsh-chimes.js";
 import { guidancePath } from "./quest-guidance.js";
 import { POSTS } from "./travel-motion.js";
+import { isFullChart, paintSurveyTerrain, drawSurveyRoads, paintSurveyFurniture, drawSurveyLandmark } from "./cartography.js";
 
 // HOUSES is re-exported indirectly through settlement painting; referencing it
 // here keeps the world module surface this renderer was built against.
@@ -950,6 +951,7 @@ export function label(ctx, text, x, y, color = "#fff", size = 15, bold = false) 
 export function drawMinimap(ctx, x, y, w, h, state, t) {
   const scaleX = w / WORLD.w;
   const scaleY = h / WORLD.h;
+  const full = isFullChart(w, h);
   const mapX = (worldX) => x + worldX * scaleX;
   const mapY = (worldY) => y + worldY * scaleY;
 
@@ -958,20 +960,26 @@ export function drawMinimap(ctx, x, y, w, h, state, t) {
   ctx.roundRect(x, y, w, h, 14);
   ctx.clip();
 
-  paintChartLandscape(ctx, x, y, w, h);
-
-  ctx.strokeStyle = "#f3d9a0";
-  ctx.lineWidth = 3;
-  ctx.lineJoin = "round";
-  for (const route of [ROAD, ROAD_NORTH, ROAD_WEST]) {
-    ctx.beginPath();
-    route.forEach(([px, py], index) => {
-      if (index === 0) ctx.moveTo(mapX(px), mapY(py));
-      else ctx.lineTo(mapX(px), mapY(py));
-    });
-    ctx.stroke();
+  if (full) {
+    paintSurveyTerrain(ctx, x, y, w, h);
+    drawSurveyRoads(ctx, x, y, w, h);
+    paintSurveyFurniture(ctx, x, y, w, h, state);
+  } else {
+    // The continuously visible minimap stays low-cost and uncluttered.
+    paintChartLandscape(ctx, x, y, w, h);
+    ctx.strokeStyle = "#f3d9a0";
+    ctx.lineWidth = 2.3;
+    ctx.lineJoin = "round";
+    for (const route of [ROAD, ROAD_NORTH, ROAD_WEST]) {
+      ctx.beginPath();
+      route.forEach(([px, py], index) => {
+        if (index === 0) ctx.moveTo(mapX(px), mapY(py));
+        else ctx.lineTo(mapX(px), mapY(py));
+      });
+      ctx.stroke();
+    }
+    drawEastChart(ctx, x, y, scaleX, scaleY);
   }
-  drawEastChart(ctx, x, y, scaleX, scaleY);
 
   if (state.objective) {
     ctx.save();
@@ -993,10 +1001,9 @@ export function drawMinimap(ctx, x, y, w, h, state, t) {
     ctx.restore();
   }
 
-  ctx.font = "13px system-ui, sans-serif";
-  ctx.textAlign = "center";
   for (const place of LANDMARKS) {
-    ctx.fillText(place.icon, mapX(place.x), mapY(place.y) + 4);
+    drawSurveyLandmark(ctx, mapX(place.x), mapY(place.y), place,
+      state.discovered?.has(place.id) ?? false, full);
   }
   markEncounterMap(ctx, x, y, w, h, state);
 
@@ -1009,7 +1016,7 @@ export function drawMinimap(ctx, x, y, w, h, state, t) {
     ctx.stroke();
   }
   ctx.fillStyle = INK.ember;
-  disc(ctx, mapX(state.player.x), mapY(state.player.y), 6);
+  disc(ctx, mapX(state.player.x), mapY(state.player.y), full ? 7 : 5.5);
   ctx.strokeStyle = "#fff";
   ctx.lineWidth = 2.5;
   ctx.stroke();
@@ -1020,5 +1027,5 @@ export function drawMinimap(ctx, x, y, w, h, state, t) {
   ctx.beginPath();
   ctx.roundRect(x, y, w, h, 14);
   ctx.stroke();
-  label(ctx, w > 170 ? "N ↑  ·  M  CHART" : "M  CHART", x + w / 2, y + 16, "#fff5d7", 11, true);
+  if (!full) label(ctx, w > 170 ? "N ↑  ·  M  CHART" : "M  CHART", x + w / 2, y + 16, "#fff5d7", 11, true);
 }

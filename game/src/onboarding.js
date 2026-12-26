@@ -34,8 +34,9 @@ export function openingGuidance(state) {
   if (!shard) return null;
   return {
     title: "Find your first shard",
-    text: "Walk over the glowing tideglass to collect it. Then visit Lanternwick.",
-    controls: "WASD / arrows or hold mouse to move",
+    text: "Walk through the glowing crystal.",
+    controls: "WASD / arrows or hold mouse · no pickup key",
+    rewardLabel: "1 SHARD",
     target: { ...shard, name: "First tideglass shard" },
     targetLabel: "First shard",
   };

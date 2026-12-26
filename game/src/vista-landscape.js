@@ -6,9 +6,11 @@ import { WORLD, ROAD, ROAD_NORTH, ROAD_WEST, LAKES, SEA, inWater, biomeAt } from
 import { EAST_ROADS, TIDECUT, LOCK_SPAN } from "./eastreach.js";
 import { paintLandscape, paintVillageGround, clearScenicSpace } from "./scenic-art.js";
 import { skyAt } from "./atmosphere.js";
+import { drawCoastalPanorama, sunPosition } from "./vista-horizon.js";
+import { drawVistaWater } from "./vista-water.js";
 
 const TAU = Math.PI * 2;
-const TEX_SCALE = .34;
+const TEX_SCALE = .37;
 const BORDER = 1800;
 const BOUNDS = { x:-BORDER, y:-BORDER, w:WORLD.w+2*BORDER, h:WORLD.h+2*BORDER };
 let groundTexture = null;
@@ -38,98 +40,17 @@ function ellipse(ctx,x,y,rx,ry,color) {
   ctx.fillStyle=color;ctx.beginPath();ctx.ellipse(x,y,rx,ry,0,0,TAU);ctx.fill();
 }
 
-function paintSkyMountains(ctx,cam,sky) {
-  const {w,h,horizon,yaw}=cam;
-  // Stable angular peaks are real distant scenery along the northern
-  // Frostcap horizon, and occasional offshore islands to the south/east.
-  // Smooth piecewise peak slopes avoid the former vertical slab silhouette.
-  const wrap=a=>Math.atan2(Math.sin(a),Math.cos(a));
-  const angleAt=x=>yaw+Math.atan((x-cam.cx)/cam.focal);
-  const layers=[
-    {peaks:13,shift:.2,height:h*.28,salt:6,color:"#a9c1c3",face:"#d6dbcf",base:horizon+7},
-    {peaks:10,shift:.38,height:h*.18,salt:18,color:"#7caaa9",face:"#a9c4b4",base:horizon+6},
-    {peaks:8,shift:.57,height:h*.10,salt:32,color:"#689388",face:"#90b09e",base:horizon+4},
-  ];
-  function ridge(a,layer){
-    let value=0;
-    for(let i=0;i<layer.peaks;i++){
-      const angle=-Math.PI+i*TAU/layer.peaks+layer.shift+(hash(i,layer.salt)-.5)*.19;
-      const north=(1-Math.sin(angle))*.5;
-      // South/east islands are sparse, not a wall across the ocean.
-      const amp=(.48+hash(i,layer.salt,7)*.52)*(.18+.82*north*north);
-      const width=.20+hash(i,layer.salt,16)*.37;
-      const d=wrap(a-angle);
-      const rise=Math.max(0,1-Math.abs(d)/(width*(d<0?1:.74)));
-      value=Math.max(value,amp*rise);
-    }
-    return layer.base-layer.height*value;
-  }
-  for(const layer of layers){
-    const points=[];
-    const step=Math.max(9,w/120);
-    for(let sx=-step;sx<w+step;sx+=step)points.push([sx,ridge(angleAt(sx),layer)]);
-    points.push([w+step,ridge(angleAt(w+step),layer)]);
-    ctx.save();ctx.globalAlpha=1-.44*sky.night;
-    fill(ctx,[[points[0][0],layer.base],...points,[points.at(-1)[0],layer.base]],mixColor(layer.color,"#c5a99c",sky.gold*.24));
-    for(let i=2;i<points.length-2;i++){
-      const [x,y]=points[i];
-      if(y>points[i-1][1]||y>points[i+1][1]||y>layer.base-layer.height*.14)continue;
-      const left=points[Math.max(0,i-5)],right=points[Math.min(points.length-1,i+5)];
-      const toeX=x+(right[0]-x)*.74;
-      const toeY=Math.min(layer.base, y+(layer.base-y)*.86);
-      fill(ctx,[[x,y],right,[toeX,toeY]],mixColor(layer.face,"#f6d5ac",sky.gold*.58));
-      if(layer.salt===6&&y<layer.base-layer.height*.48){
-        fill(ctx,[[x,y],left,[x-5,y+16],[x+9,y+20],right],
-          "#e3e3d7a1");
-      }
-    }
-    ctx.restore();
-  }
+function vistaSky(state){
+  const phase=((state.dayPhase%1)+1)%1;
+  const sky=skyAt(phase);
+  // Evening's rose light is intentionally distinct from cool salt dawn.
+  sky.dusk=clamp((phase-.43)/.13,0,1)*clamp((.74-phase)/.13,0,1);
+  const biome=biomeAt(state.player.x,state.player.y).id;
+  sky.climate=biome==="snow"?"frost":biome==="dunes"||biome==="kilnland"?"dry":biome==="marsh"?"fen":"coast";
+  return sky;
 }
-
 export function drawVistaSky(ctx,cam,state,t) {
-  const sky=skyAt(state.dayPhase);
-  const {w,h,horizon}=cam;
-  const day=ctx.createLinearGradient(0,0,0,horizon+45);
-  day.addColorStop(0,mixColor("#448da9","#596c92",sky.gold));
-  day.addColorStop(.40,mixColor("#87bec7","#b6aab1",sky.gold*.72));
-  day.addColorStop(.78,mixColor("#c6d5c3","#edb38e",sky.gold));
-  day.addColorStop(1,mixColor("#ffe1ac","#ffb471",sky.gold*.92));
-  ctx.fillStyle=day;ctx.fillRect(0,0,w,horizon+50);
-  // A warm directional sun: azimuth remains stable as the camera orbits.
-  const sunX=w*.74+Math.sin(cam.yaw-.6)*w*.29;
-  const sunY=horizon*clamp(.83-.52*Math.sqrt(Math.max(0,sky.sun)),.20,.80);
-  const halo=ctx.createRadialGradient(sunX,sunY,4,sunX,sunY,h*.18);
-  halo.addColorStop(0,"rgba(255,230,154,"+(.62+sky.gold*.22)+")");halo.addColorStop(1,"rgba(255,205,131,0)");
-  ctx.fillStyle=halo;ctx.fillRect(sunX-h*.18,sunY-h*.18,h*.36,h*.36);
-  ellipse(ctx,sunX,sunY,h*(.030+.008*sky.gold),h*(.030+.008*sky.gold),mixColor("#fff3cb","#ffe4aa",sky.gold));
-  // Softly lit procedural coastal clouds in angular bands, not screen noise.
-  for(let i=0;i<8;i++){
-    const fraction=((i*.183+cam.yaw/TAU*.6+t*.000003)%1+1)%1;
-    const x=fraction*w, y=(.16+hash(i,4)*.43)*horizon;
-    const r=w*(.045+hash(i,5)*.045);
-    fill(ctx,[[x-r,y+3],[x-r*.57,y-7],[x-r*.37,y-r*.16],[x+r*.02,y-r*.19],
-      [x+r*.28,y-r*.08],[x+r*.56,y-r*.065],[x+r*.90,y+4],[x+r*.49,y+9],
-      [x-r*.48,y+8]],"#dce8dcad");
-    fill(ctx,[[x-r*.57,y-7],[x-r*.37,y-r*.16],[x+r*.02,y-r*.19],[x+r*.28,y-r*.08],
-      [x+r*.56,y-r*.065],[x+r*.20,y+1],[x-r*.40,y+2]],"#ffefd1bf");
-  }
-  if(sky.night>.015){
-    ctx.fillStyle="rgba(27,45,84," + (sky.night*.73) + ")";
-    ctx.fillRect(0,0,w,horizon+40);
-    for(let i=0;i<40;i++){
-      if(hash(i,7)>.2+sky.night*.75)continue;
-      const x=((hash(i,8)+cam.yaw/TAU)%1+1)%1*w;
-      const y=hash(i,9)*horizon*.9;
-      ellipse(ctx,x,y,1+hash(i,10),1+hash(i,10),"rgba(244,243,209,"+sky.night*.6+")");
-    }
-  }
-  paintSkyMountains(ctx,cam,sky);
-  // Base color is the horizon haze seen beyond the texture's finite extent.
-  const fog=ctx.createLinearGradient(0,horizon,0,h);
-  fog.addColorStop(0,sky.night>.5?"#42565e":"#81a7a2");
-  fog.addColorStop(1,sky.night>.5?"#293e49":"#769780");
-  ctx.fillStyle=fog;ctx.fillRect(0,horizon+3,w,h-horizon);
+  drawCoastalPanorama(ctx,cam,vistaSky(state),state.dayPhase,t);
 }
 
 function paintLake(ctx,lake) {
@@ -137,10 +58,16 @@ function paintLake(ctx,lake) {
   ellipse(ctx,x,y,rx+17,ry+14,"#7f9b84");
   ellipse(ctx,x,y,rx+8,ry+7,"#d2c39a");
   const water=ctx.createRadialGradient(x-rx*.17,y-ry*.19,12,x,y,rx);
-  water.addColorStop(0,"#316d80");water.addColorStop(.58,"#3c8e97");
-  water.addColorStop(.88,"#73b3af");water.addColorStop(1,"#acd1a7");
+  water.addColorStop(0,"#246779");water.addColorStop(.56,"#2a8190");
+  water.addColorStop(.84,"#409a9f");water.addColorStop(.94,"#80c2b1");water.addColorStop(1,"#b6d7ae");
   ellipse(ctx,x,y,rx,ry,water);
   ctx.save();ctx.beginPath();ctx.ellipse(x,y,rx,ry,0,0,TAU);ctx.clip();
+  // Shallow water contours, broken naturally at varying rocky/sandy edges.
+  for(let j=0;j<8;j++){
+    const start=j*TAU/8+hash(j,13)*.23;
+    ctx.beginPath();ctx.ellipse(x,y,rx*(.932+j%2*.024),ry*(.91+j%2*.029),0,start,start+.46+hash(j,15)*.20);
+    ctx.lineWidth=2.7+hash(j,17)*1.3;ctx.strokeStyle="#d0e7c28a";ctx.stroke();
+  }
   for(let row=Math.floor((y-ry)/20);row<(y+ry)/20;row++){
     for(let col=Math.floor((x-rx)/64);col<(x+rx)/64;col++){
       const xx=col*64+hash(col,row)*35, yy=row*20+hash(row,col)*18;
@@ -151,10 +78,16 @@ function paintLake(ctx,lake) {
 }
 function paintCoast(ctx) {
   const sea=ctx.createLinearGradient(0,SEA.y,0,WORLD.h);
-  sea.addColorStop(0,"#8ac5b9");sea.addColorStop(.12,"#60a5a5");
-  sea.addColorStop(.52,"#387f92");sea.addColorStop(1,"#285d7b");
+  sea.addColorStop(0,"#a1d7c1");sea.addColorStop(.055,"#85c8b8");sea.addColorStop(.17,"#4ba5a9");
+  sea.addColorStop(.44,"#307f95");sea.addColorStop(1,"#1d526f");
   ctx.fillStyle=sea;ctx.fillRect(0,SEA.y,WORLD.w,WORLD.h-SEA.y);
-  for(const [off,alpha,width] of [[-8,.30,6],[0,.9,3],[10,.45,3],[25,.3,1.5],[41,.25,1]]){
+  // Paint damp sand and shell strips just above the waterline: actual
+  // ocean collision and the route geometry have not moved.
+  for(const [off,alpha,width] of [[-22,.12,16],[-12,.25,8],[-4,.25,5]]){
+    const coords=[];for(let x=0;x<=WORLD.w+12;x+=12)coords.push([x,SEA.y+off+Math.sin(x/87)*3.3]);
+    stroke(ctx,coords,"rgba(140,115,76,"+alpha+")",width);
+  }
+  for(const [off,alpha,width] of [[-3,.28,6],[0,.9,3],[10,.45,3],[25,.3,1.5],[41,.25,1]]){
     const coords=[];
     for(let x=0;x<=WORLD.w+12;x+=12)
       coords.push([x,SEA.y+off+Math.sin(x/47+off*.09)*2.8+Math.sin(x/113)*2.8]);
@@ -181,6 +114,19 @@ function paintRoad(ctx,points,width,salt) {
   stroke(ctx,points,"#987e57",width+6);
   stroke(ctx,points,"#d1b48b",width);
   stroke(ctx,points,"#e1c69b",Math.max(5,width-9));
+  // Two modest wheel-worn tracks make the Lantern Road read as the path
+  // of real carts, not a blurred ribbon. The geometric centre stays fixed.
+  if(width>=25){
+    for(const sign of [-1,1]){
+      const rut=points.map(([x,y],i)=>{
+        const [ax,ay]=points[Math.max(0,i-1)],[bx,by]=points[Math.min(points.length-1,i+1)];
+        const d=Math.max(1,Math.hypot(bx-ax,by-ay)),off=sign*width*.22;
+        return [x+(ay-by)/d*off,y+(bx-ax)/d*off];
+      });
+      stroke(ctx,rut,"#ad90617c",2.2);
+      stroke(ctx,rut.map(([x,y])=>[x-.75,y-.5]),"#f5d6a988",1.2);
+    }
+  }
   for(let i=1;i<points.length;i++){
     const [a,b]=points[i-1], [c,d]=points[i], len=Math.hypot(c-a,d-b);
     for(let j=9;j<len-8;j+=12){
@@ -190,11 +136,45 @@ function paintRoad(ctx,points,width,salt) {
     }
   }
 }
+function paintTerrainFacets(ctx) {
+  // The palette and mark shape track the real biome. These marks are
+  // cached in the world texture and remain fixed while the player turns.
+  const cell=48;
+  for(let row=0;row<WORLD.h/cell;row++)for(let col=0;col<WORLD.w/cell;col++){
+    const seed=hash(col,row,63);
+    if(seed>.78)continue;
+    const x=(col+.12+hash(col,row,61)*.76)*cell,y=(row+.14+hash(col,row,62)*.72)*cell;
+    if(inWater(x,y)||y>SEA.y-12||!clearScenicSpace(x,y,4))continue;
+    const id=biomeAt(x,y).id, r=6+hash(col,row,65)*17, d=2.5+hash(col,row,67)*6.5;
+    if(id==="shore"||id==="dunes"||id==="kilnland"){
+      // Salt or wind ripples, oriented consistently over sunlit sand.
+      stroke(ctx,[[x-r,y],[x-r*.38,y-d*.38],[x+r*.43,y-d*.32],[x+r,y+d*.055]],
+        id==="kilnland"?"#ac674733":"#ad895533",2.2);
+      if(seed<.36)stroke(ctx,[[x-r*.70,y+d*.58],[x,y+d*.30],[x+r*.68,y+d*.47]],"#fff3c950",1.5);
+      if(seed<.06){ellipse(ctx,x-r*.4,y+d,2.1,1.5,"#e6e0cfb6");ellipse(ctx,x-r*.4+3,y+d+1,1.1,.8,"#b8845b95");}
+    }else if(id==="snow"){
+      fill(ctx,[[x-r,y],[x-r*.28,y-d],[x+r*.60,y-d*.54],[x+r*.94,y+d*.25],[x+r*.1,y+d]],"#e8f1ef50");
+      stroke(ctx,[[x-r*.85,y+d],[x-r*.2,y+d*.55],[x+r*.45,y+d*.68]],"#779aaf48",2.1);
+    }else {
+      const marsh=id==="marsh"||id==="estuary",pine=id==="pine";
+      const colr=marsh?"#294f512d":pine?"#213e382a":"#365e3427";
+      fill(ctx,[[x-r,y],[x-r*.72,y-d],[x-r*.1,y-d*.62],[x+r*.35,y-d*.88],[x+r,y+d*.28],[x+r*.30,y+d],[x-r*.43,y+d*.75]],colr);
+      if(seed<.43){
+        for(let q=0;q<3;q++){
+          const px=x-r*.6+q*r*.5,py=y+d*.25+hash(col,row,q+81)*d*.7;
+          stroke(ctx,[[px-1,py],[px+3,py-2],[px+5,py-1]],marsh?"#a7c29665":pine?"#81ac7760":"#e6db9660",1.6);
+        }
+      }
+    }
+  }
+}
+
 function groundTextureCore() {
   const core=document.createElement("canvas");
   core.width=Math.ceil(WORLD.w*TEX_SCALE);core.height=Math.ceil(WORLD.h*TEX_SCALE);
   const c=core.getContext("2d");c.scale(core.width/WORLD.w,core.height/WORLD.h);
   paintLandscape(c,{x:0,y:0},{w:WORLD.w,h:WORLD.h});
+  paintTerrainFacets(c);
   paintVillageGround(c,{x:0,y:0},{w:WORLD.w,h:WORLD.h});
   for(const lake of LAKES)paintLake(c,lake);
   paintCoast(c);paintChannel(c);
@@ -242,6 +222,11 @@ export function drawVistaLandscape(ctx,cam,state,t) {
   drawVistaSky(ctx,cam,state,t);
   if (!groundTexture) groundTexture=paddedGroundTexture();
   const {w,h,horizon}=cam;
+  const sky=vistaSky(state);
+  const farPalette=Array.from({length:17},(_,i)=>({
+    land:mixColor(mixColor("#91ad99","#abc3b5",i/16),"#666f79",sky.night*.65),
+    water:mixColor(mixColor("#527e88","#91aeb3",i/16),"#405674",sky.night*.63),
+  }));
   // Ground rows are parallel to the camera's right axis. The horizontal
   // inverse derivative is exact; a very thin vertical strip approximates its
   // local projective derivative. Clipping occurs in screen coordinates.
@@ -254,6 +239,27 @@ export function drawVistaLandscape(ctx,cam,state,t) {
     const prev=cam.unprojectGround(w*.5,mid-.5);
     const next=cam.unprojectGround(w*.5,mid+.5);
     if(p&&q&&next&&prev){
+      // Colour the analytical ground plane to infinity before painting the
+      // finite atlas. The distant shoreline now converges continuously on
+      // the coast's real vanishing point instead of ending at a square.
+      const leftX=2*p.x-q.x,leftY=2*p.y-q.y,rightY=q.y;
+      const depth=Math.hypot(p.x-cam.x,p.y-cam.y);
+      // Nearby strips are opaque and entirely covered by the atlas. Paint
+      // the infinite fallback only where a strip fades or reaches an edge.
+      const inside=(x,y)=>x>BOUNDS.x+8&&x<BOUNDS.x+BOUNDS.w-8&&y>BOUNDS.y+8&&y<BOUNDS.y+BOUNDS.h-8;
+      if(depth>2000||!inside(leftX,leftY)||!inside(q.x,q.y)){
+        const fog=clamp((depth-1700)/2000,0,1);
+        const {land,water}=farPalette[Math.round(fog*16)];
+        ctx.fillStyle=land;ctx.fillRect(0,row,w,band+.15);
+        if(leftY>=SEA.y&&rightY>=SEA.y){
+          ctx.fillStyle=water;ctx.fillRect(0,row,w,band+.15);
+        }else if((leftY>=SEA.y)!==(rightY>=SEA.y)){
+          const edge=clamp((SEA.y-leftY)/(rightY-leftY),0,1)*w;
+          ctx.fillStyle=water;
+          if(leftY>=SEA.y)ctx.fillRect(0,row,edge,band+.15);
+          else ctx.fillRect(edge,row,w-edge,band+.15);
+        }
+      }
       const ux=(q.x-p.x)/(w*.5),uy=(q.y-p.y)/(w*.5);
       const vx=next.x-prev.x,vy=next.y-prev.y;
       const det=ux*vy-uy*vx;
@@ -262,6 +268,9 @@ export function drawVistaLandscape(ctx,cam,state,t) {
         const ex=w*.5-a*p.x-c*p.y,ey=mid-b*p.x-d*p.y;
         ctx.save();ctx.beginPath();ctx.rect(0,row,w,band+.35);ctx.clip();
         ctx.transform(a,b,c,d,ex,ey);
+        // The texture dissolves into distance haze before its padded
+        // margins can become an artificial horizon stripe.
+        ctx.globalAlpha=1-clamp((depth-2000)/2500,0,1);
         ctx.drawImage(groundTexture,BOUNDS.x,BOUNDS.y,BOUNDS.w,BOUNDS.h);
         ctx.restore();
       }
@@ -270,17 +279,17 @@ export function drawVistaLandscape(ctx,cam,state,t) {
   }
   // Aerial perspective recedes into the skyline, hiding distant sampling
   // artifacts and tying the world to the layered mountain panorama.
-  const sky=skyAt(state.dayPhase);
-  const haze=ctx.createLinearGradient(0,horizon,0,horizon+Math.max(100,(h-horizon)*.48));
-  haze.addColorStop(0,mixColor("#bdcebb","#f3cda0",sky.gold*.65)+"dc");
-  haze.addColorStop(.26,mixColor("#b9d1ba","#e4ceaa",sky.gold*.60)+"57");
+  const haze=ctx.createLinearGradient(0,horizon,0,horizon+Math.max(100,(h-horizon)*.42));
+  haze.addColorStop(0,mixColor(mixColor("#a4c1b4","#d5c2a5",sky.gold*.57),"#c99586",sky.dusk*.55)+"80");
+  haze.addColorStop(.25,mixColor(mixColor("#a7c7bd","#d9c2a5",sky.gold*.49),"#cfb49a",sky.dusk*.45)+"28");
   haze.addColorStop(1,"#a9c6b300");
   ctx.fillStyle=haze;ctx.fillRect(0,horizon+2,w,h-horizon);
   if(sky.night>.005){
     ctx.fillStyle="rgba(27,42,72,"+(sky.night*.39)+")";
     ctx.fillRect(0,horizon,w,h-horizon);
   } else {
-    ctx.fillStyle="rgba(255,198,113,"+(.048+sky.gold*.14)+")";
+    ctx.fillStyle="rgba("+ (sky.dusk>.25?"239,154,105":"255,202,135") +","+(.023+sky.gold*.093+sky.dusk*.085)+")";
     ctx.fillRect(0,horizon,w,h-horizon);
   }
+  drawVistaWater(ctx,cam,sky,state.dayPhase,t,sunPosition(cam,sky,state.dayPhase));
 }

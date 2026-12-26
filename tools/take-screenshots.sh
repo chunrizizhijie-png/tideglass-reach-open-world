@@ -9,7 +9,7 @@ set -eu
 cd "$(dirname "$0")/.."
 : "${CHROME:?set CHROME to a Chrome/Chromium binary}"
 mkdir -p screenshots
-for pair in "01-tideglass-echo echo" "02-sail-cart-road drive" \
+for pair in "01-signal-weave signal" "02-sail-cart-road drive" \
             "03-map-of-the-reach map" "04-stone-warden warden"; do
   set -- $pair
   "$CHROME" --disable-gpu --no-sandbox --hide-scrollbars \

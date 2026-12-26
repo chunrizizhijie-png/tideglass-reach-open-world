@@ -8,6 +8,9 @@ import { CHIME_STOPS as CHIME_PLACES, CHIME_ORDER as CHIME_SEQUENCE } from "./ma
 import { EAST_SITES as EAST_PLACES, relayPrompt as relayText } from "./eastreach.js";
 import { encounterSite as siteForEvent, eventTargets as targetsForEvent } from "./encounters.js";
 import { routeReading as routeInfo } from "./quest-guidance.js";
+import { drawCourierArt, jointedTube } from "./vista-courier-art.js";
+import { drawStoneWarden } from "./vista-warden-art.js";
+import { skyAt } from "./atmosphere.js";
 
 const FULL_TURN = Math.PI * 2;
 const TIMBER = "#885838";
@@ -137,6 +140,18 @@ function shadowOval(scene, frame, radiusR, radiusF, colour = "rgba(22,40,42,.20)
   emitFace(scene, frame, ringPoints(0, 0, height, radiusR, radiusF, 14), colour);
 }
 
+// The same world-space sunlight as the scenery throws a soft, tapered
+// cast shadow; the separate oval under each foot is the contact patch.
+function castActorShadow(scene, actor, radius, height, sky) {
+  const length=height*(.30+.82*sky.gold)*(1-sky.night*.85);
+  const dx=Math.cos(.69), dy=Math.sin(.69);
+  const pt=(u,v)=>[actor.x+dx*u-dy*v,actor.y+dy*u+dx*v,.65];
+  const points=[pt(-radius*.6,-radius*.45),pt(radius*.22,-radius*.66),pt(length*.56,-radius*.84),
+    pt(length*.88,-radius*.42),pt(length,-radius*.2),pt(length,radius*.2),pt(length*.88,radius*.42),
+    pt(length*.56,radius*.84),pt(radius*.22,radius*.66),pt(-radius*.6,radius*.45)];
+  scene.poly(points,`rgba(30,49,44,${(.08+.13*(1-sky.night)).toFixed(2)})`);
+}
+
 // Flat ring outline; portion < 1 draws an arc (cast progress).
 function drawRing(scene, frame, radius, colour, width = 2, height = 1.4, portion = 1) {
   const steps = Math.max(3, Math.ceil(32 * portion));
@@ -245,6 +260,34 @@ function hangLantern(scene, frame, r, f, z, glow = GLOW_GOLD) {
   }
 }
 
+// Adapter for local-coordinate character modules; no scene invariants change.
+function characterMesh(scene, frame, night = 0) {
+  const mesh = {
+    face: (points, fill, stroke = null) => emitFace(scene, frame, points, fill, stroke),
+    stroke: (points, color, width = 1.8) => emitStroke(scene, frame, points, color, width),
+    rings: (rings, color, sides) => stackedRings(scene, frame, rings, color, sides),
+    box: (r, f, z, w, l, h, color) => boxSolid(scene, frame, r, f, z, w, l, h, color),
+    gem: (r, f, z, w, h, color, sides) => gemSolid(scene, frame, r, f, z, w, h, color, sides),
+    lantern: (r, f, z, color) => hangLantern(scene, frame, r, f, z, color),
+    tint: tintBy,
+    // Broad, soft, crossed translucent light sheets around the real gem.
+    // Keep the character's solid colour readable; the glow is a separate
+    // world-space effect that only strengthens at dusk and night.
+    glow(r,f,z,radius,colour) {
+      if (!(night > .03)) return;
+      const rgb=[1,3,5].map(offset=>parseInt(colour.slice(offset,offset+2),16)).join(",");
+      for (const k of [1,.65]) {
+        const q=radius*k;
+        const tint=`rgba(${rgb},${(.045+night*.085/k).toFixed(2)})`;
+        emitFace(scene,frame,[[r-q,f,z],[r-q*.72,f,z+q*.72],[r,f,z+q],[r+q*.72,f,z+q*.72],[r+q,f,z],[r+q*.72,f,z-q*.72],[r,f,z-q],[r-q*.72,f,z-q*.72]],tint);
+        emitFace(scene,frame,[[r,f-q,z],[r,f-q*.72,z+q*.72],[r,f,z+q],[r,f+q*.72,z+q*.72],[r,f+q,z],[r,f+q*.72,z-q*.72],[r,f,z-q],[r,f-q*.72,z-q*.72]],tint);
+      }
+    },
+  };
+  mesh.tube = (a,b,r1,r2,color,sides) => jointedTube(mesh,a,b,r1,r2,color,sides);
+  return mesh;
+}
+
 // The courier / villager figure: tattered cloak, hood, packet and lantern
 // staff as layered cloth surfaces, so front and back both read properly
 // whichever way the camera or the figure turns.
@@ -256,7 +299,12 @@ function drawFigure(scene, x, y, heading, now, opts = {}) {
   const cloak = isHero ? "#c85b43" : opts.color || "#527f89";
   const trim = isHero ? "#f3c789" : "#c8bc98";
   const bob = Math.max(0, Math.sin(now / 130)) * Math.min(2, Math.abs(stride) * 0.22);
-  if (!baseHeight) shadowOval(scene, frame, 17, 13);
+  if (!baseHeight) shadowOval(scene, frame, isHero ? 21 : 17, isHero ? 17 : 13);
+  if (isHero) {
+    const mesh = characterMesh(scene, frame, opts.night || 0);
+    drawCourierArt(mesh, now, {...opts, mounted: Boolean(baseHeight)});
+    return;
+  }
 
   for (const side of [-1, 1]) {
     const step = side * stride;
@@ -330,41 +378,10 @@ function drawFigure(scene, x, y, heading, now, opts = {}) {
     [6, 1, 70 + bob], [9, 2.3, 63 + bob], [8, 3.7, 55 + bob],
   ], trim, 1.3);
 
-  if (isHero) {
-    // Sailcloth scarf and tide-diamond clasp keep the courier readable
-    // against roofs, dunes and trees from either side.
-    stackedRings(scene, frame, [
-      [0, 0, 49 + bob, 10, 7.8],
-      [0, 0, 52 + bob, 8.5, 7],
-    ], "#e9c995", 8);
-    emitFace(scene, frame, [
-      [-9, -7.3, 50 + bob], [9, -7.3, 50 + bob], [7, -9, 43 + bob],
-      [0, -10.8, 40 + bob], [-7, -9, 43 + bob],
-    ], "#385e63");
-    emitStroke(scene, frame, [
-      [-9, -7.5, 50 + bob], [-7, -9.2, 43 + bob], [0, -11, 40 + bob],
-      [7, -9.2, 43 + bob], [9, -7.5, 50 + bob],
-    ], "#e8c288", 1.8);
-    gemSolid(scene, frame, 0, 8.1, 44 + bob, 2.7, 5.4, GLOW_GOLD, 4);
-  }
 
-  if (isHero) {
-    // Leather packet on the back, its strap, and the lantern staff.
-    boxSolid(scene, frame, 0, -9.2, 29 + bob, 16, 7, 14, "#9d6d3e");
-    boxSolid(scene, frame, 0, -9.8, 42 + bob, 17, 7.1, 3, "#c39353");
-    boxSolid(scene, frame, 0, -13, 35 + bob, 4, 1.2, 3, "#eed59b");
-    emitStroke(scene, frame,
-      [[-9, 4, 48 + bob], [-8, -5, 46 + bob], [8, -13, 31 + bob]], "#efcc8a", 2);
-    emitStroke(scene, frame,
-      [[9, -1, 46 + bob], [6, -8, 43 + bob], [0, -10, 41 + bob]], "#594a3b", 2);
-    const staffR = 18.5;
-    stackedRings(scene, frame,
-      [[staffR, 3, 5, 2, 2], [staffR, 3, 69 + bob, 1.6, 1.6]], "#69472e", 6);
-    hangLantern(scene, frame, staffR, 3, 65 + bob, opts.gear ? GLOW_MINT : GLOW_GOLD);
-  }
 }
 
-function drawWheel(scene, frame, lateral, forward, radius = 14) {
+function drawWheel(scene, frame, lateral, forward, radius = 14, rotation = 0) {
   const axleHeight = radius + 0.65;
   const innerRim = [];
   const outerRim = [];
@@ -386,7 +403,7 @@ function drawWheel(scene, frame, lateral, forward, radius = 14) {
   for (const side of [-1, 1]) {
     const faceR = lateral + side * 2.9;
     for (let i = 0; i < 6; i++) {
-      const angle = (FULL_TURN * i) / 6;
+      const angle = (FULL_TURN * i) / 6 + rotation;
       emitStroke(scene, frame, [
         [faceR, forward, axleHeight],
         [faceR, forward + Math.cos(angle) * radius * 0.83,
@@ -406,57 +423,86 @@ function drawWheel(scene, frame, lateral, forward, radius = 14) {
 // Mast, split curved sail panels with a contrasting band, rope stays and a
 // pennant; the sail reads from either side.
 function drawSail(scene, frame, height, width, now, cloth = "#f0deb8") {
-  stackedRings(scene, frame, [[0, 0, 8, 2.3, 2.3], [0, 0, height + 10, 1.6, 1.6]], TIMBER, 6);
-  const billow = Math.sin(now / 530) * 2.3;
-  emitFace(scene, frame, [
-    [0, 0, height], [width * 0.38, -7 + billow, height * 0.6],
-    [width, -14 + billow, 22], [0, 0, 24],
-  ], cloth);
-  emitFace(scene, frame, [
-    [width * 0.38, -7 + billow, height * 0.6],
-    [width * 0.62, -10 + billow, height * 0.38],
-    [width, -14 + billow, 22], [0, 0, 24], [0, 0, height * 0.4],
-  ], tintBy(cloth, 0.79));
-  emitFace(scene, frame, [
-    [0, 0, height * 0.4], [width * 0.62, -10 + billow, height * 0.38],
-    [width * 0.74, -11 + billow, height * 0.29], [0, 0, height * 0.29],
-  ], "#3c807e");
-  emitStroke(scene, frame, [
-    [0, 0, height], [width * 0.38, -7 + billow, height * 0.6],
-    [width, -14 + billow, 22], [0, 0, 24], [0, 0, height],
-  ], "#b89a6f", 1.4);
-  emitStroke(scene, frame, [[0, 0, height + 7], [-25, 24, 12]], "#b59f78", 1.1);
-  emitStroke(scene, frame, [[0, 0, height + 7], [24, -24, 12]], "#c3a980", 1.1);
+  stackedRings(scene, frame, [[0, 0, 8, 2.3, 2.3], [0, 0, height + 10, 1.6, 1.6]], TIMBER, 8);
+  const breeze = Math.sin(now / 530) * 2.3;
+  // The sail is a billowing triangular fabric surface split into real
+  // horizontal gores. A Tideglass wave band gives the sea-cart/skiff the
+  // same design language as the courier's teal gear.
+  const clothPoint = (u, v, offset=0) => {
+    const edge = width * (1-v);
+    const r = u * edge;
+    const z = 24 + (height-24)*v - 5*u*(1-v);
+    const f = -r*.32 + 9*Math.sin(Math.PI*u)*(1-v) + breeze*u*(1-v) + offset;
+    return [r,f,z];
+  };
+  const rows=[0,.12,.24,.35,.51,.67,.82,1], columns=[0,.24,.51,.76,1];
+  for(let j=0;j<rows.length-1;j++){
+    const a=rows[j], b=rows[j+1];
+    for(let i=0;i<columns.length-1;i++){
+      const l=columns[i],r=columns[i+1];
+      const palette=j===2||j===3 ? ["#3a817f","#49948d","#579b94","#356d70"] : null;
+      const color=palette?palette[i]:tintBy(cloth,[1.06,.98,.92,.83][i]);
+      emitFace(scene,frame,[clothPoint(l,a),clothPoint(r,a),clothPoint(r,b),clothPoint(l,b)],color);
+    }
+  }
+  // Stitching follows the volume rather than crossing the sail as a flat
+  // overlay, and is visible from both sides by design.
+  for(const off of [-.28,.28]){
+    for(const v of [.12,.35,.51,.67,.82])emitStroke(scene,frame,columns.map(u=>clothPoint(u,v,off)),v===.24||v===.51?"#e6bf81":"#bba179",v===.51?1.6:.85);
+    for(const u of [.24,.76])emitStroke(scene,frame,rows.map(v=>clothPoint(u,v,off)),"#c5b48e",.8);
+    // A pale diamond emblem, bounded entirely by the open canvas panel.
+    emitFace(scene,frame,[clothPoint(.30,.44,off*2),clothPoint(.48,.55,off*2),clothPoint(.67,.44,off*2),clothPoint(.48,.33,off*2)],"#f7e5b6");
+    emitFace(scene,frame,[clothPoint(.48,.37,off*3),clothPoint(.55,.44,off*3),clothPoint(.48,.51,off*3),clothPoint(.40,.44,off*3)],"#327776");
+  }
+  emitStroke(scene,frame,[...rows.map(v=>clothPoint(1,v)),clothPoint(0,0),clothPoint(1,0)],"#ab8357",1.75);
+  emitStroke(scene,frame,[clothPoint(0,0),clothPoint(1,0)],"#7b6249",3.3);
+  emitStroke(scene, frame, [[0, 0, height + 7], [-25, 24, 12]], "#b59f78", 1.15);
+  emitStroke(scene, frame, [[0, 0, height + 7], [24, -24, 12]], "#c3a980", 1.15);
   emitFace(scene, frame,
-    [[0, 0, height + 7], [18, -3 + billow, height + 4], [0, 0, height - 1]], "#b64f38");
+    [[0,0,height+9],[21,-4+breeze,height+6],[16,-3+breeze,height+2],[21,-3+breeze,height-2],[0,0,height-1]],"#bd5a3e");
 }
 
-function drawCart(scene, cart, now, ridden = false) {
+function drawCart(scene, cart, now, ridden = false, night = 0) {
   const heading = cart.angle || 0;
   const frame = makeFrame(cart.x, cart.y, heading);
   shadowOval(scene, frame, 34, 42);
   for (const side of [-1, 1]) {
     boxSolid(scene, frame, side * 17, 0, 14, 5, 79, 5, "#634d38");
-    for (const wheelF of [-26, 25]) drawWheel(scene, frame, side * 24, wheelF, 14);
+    const rotation = Math.hypot(cart.x,cart.y)/14 * (cart.angle<0?-1:1);
+    for (const wheelF of [-26, 25]) drawWheel(scene, frame, side * 24, wheelF, 14, rotation);
   }
   boxSolid(scene, frame, 0, 0, 17, 43, 78, 7, "#b17b46");
   boxSolid(scene, frame, 0, -21, 24, 38, 28, 12, "#75553b");
+  // Rear dispatch chest: painted wood panels, bronze framing, corner
+  // braces, bedroll and crest sit on the traveling cart geometry itself.
+  boxSolid(scene, frame, 0, -20, 35, 40, 28, 8, "#477d7b");
+  boxSolid(scene, frame, 0, -33.7, 24, 38, 4, 18, "#366368");
+  boxSolid(scene, frame, 0, -36.2, 25, 38, 1.4, 2, "#d3a06a");
+  boxSolid(scene, frame, 0, -36.2, 40, 38, 1.4, 2.5, "#d3a06a");
+  for (const r of [-16,16]) {
+    boxSolid(scene,frame,r,-36.4,24,2.5,1.3,19,"#d3a06a");
+    boxSolid(scene,frame,r*.47,-35.7,42,2.5,27.5,1.8,"#b88752");
+  }
+  emitFace(scene,frame,[[-5,-36.5,33],[0,-37.0,39],[5,-36.5,33],[0,-37,27]],"#f0d198");
+  emitFace(scene,frame,[[-2.5,-37.2,33],[0,-37.3,36],[2.5,-37.2,33],[0,-37.3,30]],"#8edbd1");
+  characterMesh(scene,frame).tube([-14,-21,46],[14,-21,46],4.3,4.3,"#d3bc91",8);
+  for (const r of [-8,8]) characterMesh(scene,frame).tube([r-1.4,-21,46],[r+1.4,-21,46],4.6,4.6,"#6b4c3d",8);
   for (const side of [-1, 1]) {
     boxSolid(scene, frame, side * 19, 1, 24, 3, 42, 10, "#88613d");
     boxSolid(scene, frame, side * 19, 25, 24, 3, 4, 11, "#d7a675");
   }
   boxSolid(scene, frame, 0, 24, 25, 30, 8, 8, "#6f5037");
-  drawSail(scene, frame, 93, 42, now);
+  drawSail(scene, frame, 93, 49, now);
   hangLantern(scene, frame, -21, -32, 27);
   hangLantern(scene, frame, 21, -32, 27);
   if (ridden) {
-    const seat = frame(0, 22, 29);
+    const seat = frame(-7, 23, 29);
     drawFigure(scene, seat[0], seat[1], heading, now,
-      { hero: true, height: seat[2], scale: 0.58 });
+      { hero: true, height: seat[2], scale: 0.58, night });
   }
 }
 
-function drawSkiff(scene, boat, now, ridden = false) {
+function drawSkiff(scene, boat, now, ridden = false, night = 0) {
   const heading = boat.angle || 0;
   const frame = makeFrame(boat.x, boat.y, heading);
   const hullFoot = [
@@ -475,6 +521,17 @@ function drawSkiff(scene, boat, now, ridden = false) {
     emitStroke(scene, frame, [[-16, plankF, 19.4], [16, plankF, 19.4]], "#a27a50", 1.4);
   }
   emitStroke(scene, frame, [...gunwale, gunwale[0]], "#f2d7a4", 2.2);
+  // Painted sheer band follows the hull taper, not a screen-space icon.
+  for(let i=0;i<hullFoot.length;i++) {
+    const j=(i+1)%hullFoot.length;
+    const band=(k,t)=>hullFoot[k].map((v,m)=>v+(gunwale[k][m]-v)*t + (m===0?Math.sign(v)*.7:0));
+    emitFace(scene,frame,[band(i,.55),band(j,.55),band(j,.83),band(i,.83)],"#367d7b");
+  }
+  for(const side of [-1,1])for(const f of [-23,19]) {
+    const r=side*16;
+    emitStroke(scene,frame,[[r-2,f,20],[r,f,25],[r+2,f,20]],"#d7b180",2);
+  }
+  drawRing(scene,frame,23,"rgba(239,253,230,.38)",1.2,1.3,.4);
   boxSolid(scene, frame, 0, -28, 21, 35, 6, 4, "#91653c");
   boxSolid(scene, frame, 0, 13, 20, 35, 8, 5, "#8f633f");
   drawSail(scene, frame, 106, 48, now, "#e5ede2");
@@ -482,11 +539,11 @@ function drawSkiff(scene, boat, now, ridden = false) {
   if (ridden) {
     const seat = frame(0, -24, 25);
     drawFigure(scene, seat[0], seat[1], heading, now,
-      { hero: true, height: seat[2], scale: 0.64 });
+      { hero: true, height: seat[2], scale: 0.64, night });
   }
 }
 
-function drawFlight(scene, player, flight, now) {
+function drawFlight(scene, player, flight, now, night=0) {
   const altitude = flight.height + 12;
   const heading = flight.heading || 0;
   const ship = makeFrame(player.x, player.y, heading, altitude);
@@ -506,7 +563,7 @@ function drawFlight(scene, player, flight, now) {
   }
   emitStroke(scene, ship, [[0, -24, 47], [0, 15, 53]], "#734f31", 2.8);
   drawFigure(scene, player.x, player.y, heading, now,
-    { hero: true, scale: 0.55, height: altitude });
+    { hero: true, scale: 0.55, height: altitude, night });
 }
 
 // Combat warning footprint. The hollow ring is joined quads with no central
@@ -616,49 +673,34 @@ function drawSkipper(scene, frame, now, seed) {
   }
 }
 
-function drawWarden(scene, frame, foe, now) {
-  const fractured = foe.hp < foe.maxHp * 0.5;
-  const glow = fractured ? "#ffb984" : GLOW_MINT;
-  for (const side of [-1, 1]) {
-    stackedRings(scene, frame, [
-      [side * 11, 0, 1, 8, 12], [side * 11, 0, 11, 10, 14], [side * 11, -2, 29, 9, 10],
-    ], "#54646a", 6);
-    stackedRings(scene, frame, [
-      [side * 11, -1, 25, 8, 8], [side * 10, 0, 45, 10, 8],
-    ], "#7f918c", 6);
-    stackedRings(scene, frame, [
-      [side * 28, 4, 36, 11, 9], [side * 28, 1, 54, 12, 11],
-      [side * 22, 0, 65, 13, 10], [side * 19, 0, 74, 9, 8],
-    ], "#8c9b92", 6);
-    boxSolid(scene, frame, side * 28, 9, 29, 16, 14, 16, "#4d6065");
-    emitFace(scene, frame, [
-      [side * 24, 11, 60], [side * 35, 9, 53], [side * 28, 13, 66], [side * 20, 13, 74],
-    ], "#a9b5a1");
-    gemSolid(scene, frame, side * 31, 3, 60, 4, 13, glow, 4);
+function drawWarden(scene, frame, foe, now, night=0, distant=false) {
+  if (!distant) {
+    drawStoneWarden(characterMesh(scene, frame, night), foe, now);
+    return;
   }
-  stackedRings(scene, frame, [
-    [0, 0, 37, 16, 11], [0, 0, 55, 24, 15], [0, 0, 71, 24, 13], [0, -1, 78, 12, 10],
-  ], "#738989", 8);
-  stackedRings(scene, frame, [
-    [0, -1, 77, 10.8, 9], [0, -1, 91, 14.5, 11], [0, -3, 103, 10, 9], [0, -4, 108, 4, 4],
-  ], "#9aa89b", 7);
-  boxSolid(scene, frame, 0, 9, 89, 21, 3, 6, "#293d45");
-  boxSolid(scene, frame, 0, 11, 91, 17, 1.8, 2.5, glow);
-  gemSolid(scene, frame, 0, 15, 47, 7.5, 18 + (Math.sin(now / 320) + 1) * 2, glow, 5);
-  if (fractured) {
-    emitStroke(scene, frame,
-      [[-7, 13, 71], [2, 16, 63], [-3, 16, 58], [6, 14, 48]], glow, 2.6);
+  // A distant 45px-tall guardian still reads with the same distinctive
+  // crest, stone mask and tideglass heart, without paying for tiny fingers
+  // and etched ribs that a pixel cannot resolve.
+  const glow=foe.hp<foe.maxHp*.5?"#ffd087":"#a8fbf0";
+  for (const side of [-1,1]) {
+    stackedRings(scene,frame,[[side*12,3,1,10,12],[side*12,0,29,9,9],[side*10,0,45,9,8]],"#496569",5);
+    stackedRings(scene,frame,[[side*34,8,34,10,9],[side*30,1,70,12,12],[side*25,-2,86,9,9]],"#8b9e91",5);
+    gemSolid(scene,frame,side*29,-6,84,4,13,glow,4);
   }
+  stackedRings(scene,frame,[[0,0,41,15,10],[0,0,65,25,14],[0,0,78,13,9]],"#759089",6);
+  stackedRings(scene,frame,[[0,-2,79,10,9],[0,-3,99,13,10],[0,-4,109,5,5]],"#39565d",6);
+  boxSolid(scene,frame,0,8.8,91,20,2.6,4,glow);
+  gemSolid(scene,frame,0,15,53,8,22,glow,5);
 }
 
-function drawFoe(scene, foe, hero, now) {
+function drawFoe(scene, foe, hero, now, night=0, distant=false) {
   const facing = Math.atan2(hero.y - foe.y, hero.x - foe.x);
   const frame = makeFrame(foe.x, foe.y, facing);
   const isBoss = foe.kind === "warden";
   shadowOval(scene, frame, isBoss ? 35 : 22, isBoss ? 25 : 15);
   if (foe.kind === "wisp") drawMoth(scene, frame, now, foe.seed || 0);
   else if (foe.kind === "skipper") drawSkipper(scene, frame, now, foe.seed || 0);
-  else if (isBoss) drawWarden(scene, frame, foe, now);
+  else if (isBoss) drawWarden(scene, frame, foe, now, night, distant);
   else drawGlop(scene, frame, now, foe.seed || 0);
   if (foe.tell || isBoss || foe.hp < foe.maxHp) {
     const name = foe.tell?.label || CREATURE_INFO[foe.kind]?.name || "Foe";
@@ -882,6 +924,7 @@ function drawEncounterActors(scene, state, now, cam) {
 
 export function queueVistaActors(scene, cam, state, now) {
   const hero = state.player;
+  const sky=skyAt(Number.isFinite(state.dayPhase)?state.dayPhase:.24);
 
   // Warning footprints go down before bodies so they stay readable at their
   // exact simulation coordinates; the renderer depth-sorts afterwards.
@@ -926,6 +969,7 @@ export function queueVistaActors(scene, cam, state, now) {
     // A near-camera NPC outside talk range is incidental scenery: if it
     // would cover the courier almost completely, skip it this frame.
     if (opacity > 0.22 || dist < 95) {
+      castActorShadow(fadedScene(scene,opacity,false),npc,16,66,sky);
       drawFigure(fadedScene(scene, opacity, true), npc.x, npc.y,
         dist < 110 ? towardHero : pose.heading, now,
         { color: npc.color, stride: pose.stride, scale: 0.87 });
@@ -942,12 +986,15 @@ export function queueVistaActors(scene, cam, state, now) {
       // the camera's blind zone; threats in front stay solid.
       const opacity = Math.max(foe.tell ? 0.38 : 0.25, fade);
       const showLabels = opacity > 0.65 || Boolean(foe.tell);
-      drawFoe(fadedScene(scene, opacity, showLabels), foe, hero, now);
+      castActorShadow(fadedScene(scene,opacity,false),foe,foe.kind==="warden"?39:20,foe.kind==="warden"?110:42,sky);
+      drawFoe(fadedScene(scene, opacity, showLabels), foe, hero, now, sky.night,
+        distanceBetween(foe,hero)>1000 && !foe.tell);
     }
   }
 
   if (hero.inVehicle || inView(cam, state.cart.x, state.cart.y, 40, 112)) {
-    drawCart(scene, state.cart, now, hero.inVehicle);
+    castActorShadow(scene,state.cart,33,92,sky);
+    drawCart(scene, state.cart, now, hero.inVehicle, sky.night);
     if (!hero.inVehicle && distanceBetween(hero, state.cart) < 360) {
       const prompt = distanceBetween(hero, state.cart) < 110
         ? "E · Drive the sail-cart" : "Sail-cart";
@@ -955,7 +1002,7 @@ export function queueVistaActors(scene, cam, state, now) {
     }
   }
   if (hero.inBoat || inView(cam, state.boat.x, state.boat.y, 45, 120)) {
-    drawSkiff(scene, state.boat, now, hero.inBoat);
+    drawSkiff(scene, state.boat, now, hero.inBoat, sky.night);
     if (!hero.inBoat && distanceBetween(hero, state.boat) < 360) {
       const prompt = distanceBetween(hero, state.boat) < 150
         ? "E · Sail the ferry" : "Ferry skiff";
@@ -964,15 +1011,23 @@ export function queueVistaActors(scene, cam, state, now) {
   }
 
   if (state.travel?.flight) {
-    drawFlight(scene, hero, state.travel.flight, now);
+    drawFlight(scene, hero, state.travel.flight, now, sky.night);
   } else if (!hero.inVehicle && !hero.inBoat) {
     const combat = state.combat;
-    const fallback = combat?.aimX || combat?.aimY
-      ? Math.atan2(combat.aimY, combat.aimX)
-      : cam.yaw || 0;
+    // A freshly spawned idle courier looks along the camera's route rather
+    // than the combat input's eastward reset default. An actual swing uses
+    // the authoritative combat aim; an active threat draws the idle eye.
+    let fallback = cam.yaw || 0;
+    const threat = combat?.danger ? state.enemies.filter(f=>f.hp>0 && f.tell)
+      .sort((a,b)=>distanceBetween(a,hero)-distanceBetween(b,hero))[0] : null;
+    if (threat && distanceBetween(threat,hero)<260) fallback=Math.atan2(threat.y-hero.y,threat.x-hero.x);
     const pose = trackPose(hero, now, fallback);
-    drawFigure(scene, hero.x, hero.y, pose.heading, now,
-      { hero: true, stride: pose.stride, gear: combat?.level });
+    const heading = combat?.swing > 0 ? Math.atan2(combat.aimY, combat.aimX) :
+      threat && pose.walking < .08 ? fallback : pose.heading;
+    castActorShadow(scene,hero,20,79,sky);
+    drawFigure(scene, hero.x, hero.y, heading, now,
+      { hero: true, stride: pose.stride, pace: pose.walking, gear: combat?.level,
+      swing: combat?.swing, dash: combat?.roll, danger: combat?.danger, night: sky.night });
     if (combat?.danger) {
       scene.label(`Z Dodge · X Pulse ${combat.pips}/3`, hero.x, hero.y, 92, "#eaf7d5");
     }
