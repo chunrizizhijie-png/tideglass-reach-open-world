@@ -12,7 +12,7 @@ saltshore sea — on foot, by sail-cart, ferry skiff and sailwing, gather the
 fallen tideglass shards, ring the marsh bells, work the Shore Ledger, face
 the Stone Warden in the Sunken Court, and relight the lighthouse.
 
-![Tideglass Echo – a golden coastal road and violet memory trail](screenshots/01-tideglass-echo.jpg)
+![Signal Weave – catch the light along the coast at blue hour](screenshots/01-signal-weave.jpg)
 
 ## Run it
 
@@ -25,11 +25,11 @@ disk; regenerate it with `node tools/build-file-entry.mjs` after editing
 node serve.ts   # then open http://localhost:8080
 ```
 
-Screenshot deep links (same file, query parameters): `?shot=echo`,
+Screenshot deep links (same file, query parameters): `?shot=signal`,
 `?shot=drive`, `?shot=map`, `?shot=warden` — see `shots.json`. Extra
 poses: `?shot=village`, `?shot=eastreach`, `?shot=passage`, `?shot=waybill`,
 `?shot=lighthouse`, `?shot=opening` (the same fresh-start scene), and
-`?shot=echo` (the real post-collection H interaction).
+`?shot=echo` / `?shot=beacon` (the violet memory trail and completed light relay).
 
 ## First 30 seconds
 
@@ -38,6 +38,9 @@ highlighted tideglass shard on the beach to collect it. The goal then returns
 to Lanternwick Village; the golden path and compass guide you toward the next
 waypoint. Approach a person and press E to talk. You can ignore this optional
 opening guide and explore freely; an existing saved journey skips it.
+After collecting your first shard, follow the cyan coastal lenses if you
+want a quick side adventure: tap **E** as the sweeping light reaches its
+receiver, repeat three times, and light the courier beacon for 12 coins.
 
 The first view uses the same live world camera as normal gameplay. All art is
 local procedural canvas rendering; no external files or services are needed.
@@ -56,7 +59,7 @@ and save. Open `?view=2d` to start with the top-down view directly.
 | WASD / arrow keys | Walk (hold mouse to walk toward the cursor) |
 | V / comma / period | Toggle live Vista/chart view / orbit camera left/right |
 | Shift | Sprint (stamina) |
-| E | Talk to people · drive the sail-cart · sail the ferry skiff · work Eastreach stations · hop off |
+| E | Talk to people · drive the sail-cart · sail the ferry skiff · catch light at Signal Weave lenses · work Eastreach stations · hop off |
 | Space / mouse click | Swing your lantern staff (each landed swing lights a spark) |
 | Z / X | Drift-step dodge (stamina) / lantern pulse (spend 3 sparks) |
 | F / B / R | Work a Shore Ledger station / cargo ledger / eat a smoked ration |
@@ -97,6 +100,13 @@ and save. Open `?view=2d` to start with the top-down view directly.
   handling, five discoverable windposts with animated sailwing returns,
   and a manual local save (K/L in the route book).
 - **Tideglass Echo**: recover the lost courier’s memories from three real lantern waypoints; activate H near Saltshore after finding a shard, follow violet beacons, earn 18 coins and restored stamina once.
+- **Signal Weave**: three timed optical relays physically linked by cyan
+  beams along the coastal path. Catch each light and restore the beacon;
+  its 12-coin reward and completed stage persist across both live views.
+- **Illustrated nautical chart and crafted Vista**: detailed biomes,
+  engraved landmarks, local roads, tide water, layered mountain horizons,
+  day/night lighting, articulated courier and Warden, stitched sailcraft,
+  and regionally distinct timber and stone architecture.
 - **Living world**: timed tidal-salvage, caravan-escort and starglow
   encounters at six sites (green map markers, G to join), plus the
   Lost Waybill marsh-chime riddle — read the dockside clues, ring three
