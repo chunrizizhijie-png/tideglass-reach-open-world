@@ -1,6 +1,7 @@
 // Small dependency-free perspective painter for real world-coordinate meshes.
 // The simulation stays authoritative; this module only renders projected
 // geometry, clipping faces/segments against the camera's near plane.
+import { guidanceLayout } from "./quest-guidance.js";
 const TAU = Math.PI*2;
 const clamp=(n,a,b)=>Math.min(b,Math.max(a,n));
 
@@ -87,6 +88,16 @@ export function makeVistaScene(ctx,cam) {
     }
     if(drawLabels){
       const used=[], names=new Set();
+      const {margin,cardWidth,map}=guidanceLayout(cam);
+      // Map frame includes its heading and bottom legend. The left reserve
+      // covers the normal two mission cards, without claiming the central
+      // action/signal area; compact views may wrap the mission text.
+      const panels=[
+        {x:map.x-4,y:map.y-28,w:map.w+8,h:map.h+55},
+        {x:margin-4,y:margin-4,w:cardWidth+8,h:cam.w<760?281:222},
+      ];
+      const overlap=(a,b,gap=4)=>a.x<b.x+b.w+gap&&a.x+a.w+gap>b.x&&a.y<b.y+b.h+gap&&a.y+a.h+gap>b.y;
+      const fits=r=>r.y>=8&&r.y+r.h<=cam.h-8&&r.x>=6&&r.x+r.w<=cam.w-6;
       labels.sort((a,b)=>a.depth-b.depth);
       for(const l of labels){
         const key=l.text.trim().toLowerCase();
@@ -95,12 +106,35 @@ export function makeVistaScene(ctx,cam) {
         ctx.font="700 "+size+"px system-ui,sans-serif";
         ctx.textAlign="center";ctx.textBaseline="middle";
         const w=Math.min(260,ctx.measureText(l.text).width+18),h=size+12;
-        const r={x:l.x-w/2,y:l.y-h/2,w,h};
-        if(r.y<8||r.y+h>cam.h-8||r.x<6||r.x+w>cam.w-6)continue;
-        if(used.some(o=>r.x<o.x+o.w+4&&r.x+r.w+4>o.x&&r.y<o.y+o.h+4&&r.y+r.h+4>o.y))continue;
-        used.push(r);names.add(key);ctx.fillStyle="rgba(14,30,37,.83)";
+        const original={x:l.x-w/2,y:l.y-h/2,w,h};
+        let r=original;
+        if(!fits(r))continue;
+        const panel=panels.find(o=>overlap(r,o));
+        if(panel){
+          // Keep a nearby landmark label attached by a short leader rather
+          // than allowing a HUD panel to cut its text. If no small shift is
+          // possible, omit the already occluded pill instead of floating it.
+          const candidates=[
+            {...r,y:panel.y+panel.h+5},
+            {...r,x:panel.x-r.w-5},
+            {...r,x:panel.x+panel.w+5},
+            {...r,y:panel.y-r.h-5},
+          ].sort((a,b)=>Math.hypot(a.x-original.x,a.y-original.y)-Math.hypot(b.x-original.x,b.y-original.y));
+          const free=candidates.find(c=>fits(c)&&Math.hypot(c.x-original.x,c.y-original.y)<=52
+            &&!panels.some(o=>overlap(c,o))&&!used.some(o=>overlap(c,o)));
+          if(!free)continue;
+          r=free;
+        }
+        if(used.some(o=>overlap(r,o)))continue;
+        used.push(r);names.add(key);
+        if(r!==original){
+          ctx.strokeStyle="rgba(223,230,203,.68)";ctx.lineWidth=1.2;
+          ctx.beginPath();ctx.moveTo(l.x,l.y);
+          ctx.lineTo(r.x+w/2,r.y+h/2);ctx.stroke();
+        }
+        ctx.fillStyle="rgba(14,30,37,.83)";
         ctx.beginPath();ctx.roundRect(r.x,r.y,r.w,r.h,6);ctx.fill();
-        ctx.fillStyle=l.color;ctx.fillText(l.text,l.x,l.y,w-12);
+        ctx.fillStyle=l.color;ctx.fillText(l.text,r.x+w/2,r.y+h/2,w-12);
       }
     }
     ctx.restore();faces.length=0;labels.length=0;
