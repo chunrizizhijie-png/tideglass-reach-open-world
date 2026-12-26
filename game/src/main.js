@@ -43,6 +43,11 @@ import { drawVista } from "./vista.js";
 import { guidancePath } from "./quest-guidance.js";
 import { newEcho, invokeEcho, advanceEcho, encodeEcho, decodeEcho, applyEcho } from "./tideglass-echo.js";
 import { drawEchoWorld, drawEchoMap } from "./echo-art.js";
+import {
+  SIGNAL_LENSES, SIGNAL_BEACON, SIGNAL_RADIUS, newSignalWeave, signalBeam, signalFocus, signalTarget,
+  tickSignalWeave, interactSignalWeave, encodeSignalWeave, decodeSignalWeave, applySignalWeave,
+} from "./signal-weave.js";
+import { drawSignalWorld, drawSignalMap, drawSignalHud } from "./signal-art.js";
 
 /* ---------- small numeric helpers ---------------------------------------- */
 
@@ -84,6 +89,7 @@ export function makeState() {
     eastRelay: { tide: false, lens: false, lit: false },
     marshChimes: newChimes(),
     tideglassEcho: newEcho(),
+    signalWeave: newSignalWeave(),
     lit: false,
     won: false,
     dayPhase: 0.16,
@@ -108,6 +114,7 @@ registerCheckpointPart("east-relay", encodeEastRelay, decodeEastRelay, applyEast
 registerCheckpointPart("encounters", encodeEncounters, decodeEncounters, applyEncounters, true);
 registerCheckpointPart("marsh-chimes", encodeChimes, decodeChimes, applyChimes, true);
 registerCheckpointPart("tideglass-echo", encodeEcho, decodeEcho, applyEcho, true);
+registerCheckpointPart("signal-weave", encodeSignalWeave, decodeSignalWeave, applySignalWeave, true);
 
 const state = makeState();
 const tradeSession = newTradeSession();
@@ -347,6 +354,12 @@ function interact() {
     return;
   }
 
+  const signal = interactSignalWeave(state);
+  if (signal) {
+    say(signal.text, signal.complete ? 7 : 3);
+    if (signal.locked) sfx.cue(signal.complete ? "quest" : "shard");
+    return;
+  }
   const station = EAST_SITES.find((site) => gap(hero, site) <= 110);
   if (station) {
     const outcome = workRelay(station.id, state.eastRelay);
@@ -457,7 +470,7 @@ function collectShards(hero) {
     sfx.cue("shard");
     if (firstFind) {
       dismissOpening(state);
-      say("First shard secured! Follow the golden route to Lanternwick Village. H: nearby Tideglass Echo.", 5);
+      say("First shard secured! The gold road leads to Lanternwick. Try the nearby cyan Signal Weave or keep exploring.", 5);
     } else {
       say(`Tideglass shard collected (${state.collected} / 24). It hums like a struck bell.`, 4);
     }
@@ -535,6 +548,7 @@ function step(dt, t) {
   tickEncounters(state, dt);
 
   collectShards(hero);
+  tickSignalWeave(state, dt);
   noteDiscoveries(hero);
   checkQuestArrival(hero);
   advanceOpening(state);
@@ -567,6 +581,7 @@ function drawHud(t, viewState, relay) {
   const { map } = drawJourneyHud(ctx, view, state, viewState, relay, t);
   drawMinimap(ctx, map.x, map.y, map.w, map.h, viewState, t);
   drawEchoMap(ctx, map.x, map.y, map.w, map.h, WORLD, state);
+  drawSignalMap(ctx, map.x, map.y, map.w, map.h, WORLD, state);
   if (state.showQuests) drawQuestLog();
   if (state.showMap) drawFullMap(t, viewState);
 }
@@ -601,11 +616,12 @@ function drawFullMap(t, viewState) {
   const mapHeight = canvas.height - 150;
   drawMinimap(ctx, 80, 64, mapWidth, mapHeight, viewState, t);
   drawEchoMap(ctx, 80, 64, mapWidth, mapHeight, WORLD, state);
+  drawSignalMap(ctx, 80, 64, mapWidth, mapHeight, WORLD, state);
   const occupied = chartLabels(ctx, LANDMARKS, 80, 64, mapWidth, mapHeight, WORLD, label);
   drawChimeMap(ctx, 80, 64, mapWidth, mapHeight, WORLD, state, occupied);
   label(
     ctx,
-    "Orange courier | gold = active quest route | cyan = chimes | green = events | M to close",
+    "Orange courier | gold = story route | cyan = shore signals & chimes | green = events | M to close",
     canvas.width / 2,
     canvas.height - 34,
     "#ffe9b0",
@@ -630,6 +646,33 @@ const SHOT_POSES = {
     const message = invokeEcho(state);
     if (message) say(message, 60);
   },
+  signal(hero) {
+    // A genuine in-world optical relay position: collect the starter shard,
+    // catch the first two lenses in their aligned windows, then approach the
+    // last lens. Same controls and saved progress as normal gameplay.
+    state.dayPhase = .72;
+    const first = state.shards.find(shard => shard.id === 21);
+    hero.x = first.x; hero.y = first.y;
+    collectShards(hero);
+    for (const lens of SIGNAL_LENSES.slice(0, 2)) {
+      hero.x = lens.x; hero.y = lens.y;
+      interactSignalWeave(state);
+    }
+    hero.x = 1150; hero.y = 2066;
+    say("Signal Weave: tap E as the moving light touches its cyan receiver.", 60);
+  },
+  beacon(hero) {
+    state.dayPhase = .79;
+    const first = state.shards.find(shard => shard.id === 21);
+    hero.x = first.x; hero.y = first.y;
+    collectShards(hero);
+    for (const lens of SIGNAL_LENSES) {
+      hero.x = lens.x; hero.y = lens.y;
+      interactSignalWeave(state);
+    }
+    hero.x = 1217; hero.y = 2041;
+    say("Signal Weave restored! Saltshore's courier beacon guides the ships.", 60);
+  },
   encounter(hero) {
     hero.x = 470;
     hero.y = 2120;
@@ -642,6 +685,7 @@ const SHOT_POSES = {
     say("The washing tide: three courier crates washed onto Saltshore strand.", 60);
   },
   warden(hero) {
+    state.dayPhase = .75;
     hero.x = 660;
     hero.y = 735;
     state.questIndex = 3;
@@ -696,7 +740,7 @@ const SHOT_POSES = {
     say("The whole Reach: snow, pinewood, lake, dunes, marsh and sea.", 60);
   },
   lighthouse(hero) {
-    state.dayPhase = 0.58;
+    state.dayPhase = .64;
     hero.x = 3050;
     hero.y = 2080;
     state.questIndex = 7;
@@ -751,8 +795,12 @@ function frame(now) {
   if (vistaMode === "3d") {
     const vehicle = state.player.inVehicle ? state.cart : state.player.inBoat ? state.boat : null;
     const nextWaypoint = guidancePath(state.player,viewState.objective).find((point,index)=>index>0&&gap(point,state.player)>70) || viewState.objective;
+    const localSignal = state.signalWeave.stage > 0 ? signalFocus(state) : null;
+    // Once a player elects the optical detour, assist the live camera briefly
+    // near its lenses. Continuing the gold road disengages it automatically.
     const target = vehicle ? {x:state.player.x + Math.cos(vehicle.angle) * 500,
-      y:state.player.y + Math.sin(vehicle.angle) * 500} : nextWaypoint;
+      y:state.player.y + Math.sin(vehicle.angle) * 500} : shotName === "beacon" ? SIGNAL_BEACON :
+        localSignal && gap(state.player,localSignal) < 250 ? localSignal : nextWaypoint;
     const orbit = overlaysOpen || state.travel.open || shotName ? 0 :
       ((heldKeys.has(".") ? 1 : 0) - (heldKeys.has(",") ? 1 : 0)) * dt * .0025;
     vistaCamera = makePerspective(state.player, target, viewport, vistaCamera, dt, orbit);
@@ -767,9 +815,18 @@ function frame(now) {
     drawWorld(ctx, cam, sceneViewport, viewState, now);
     drawTravelWorld(ctx, cam, sceneViewport, state, now);
     drawEchoWorld(ctx, cam, sceneViewport, state, now);
+    drawSignalWorld(ctx, cam, sceneViewport, state, now);
     ctx.restore();
   }
   drawHud(now, viewState, relay);
+  if (!overlaysOpen) drawSignalHud(ctx, viewport, state, vistaMode === "3d" ? vistaCamera : null);
+  // Current actual interaction state, useful to accessible wrappers and QA.
+  // Never used to control the simulation.
+  const signalRay = signalBeam(state, state.signalWeave.stage);
+  const signalStage = String(state.signalWeave.stage);
+  const signalReady = String(Boolean(signalFocus(state) && signalRay?.aligned && gap(state.player,signalTarget(state)) <= SIGNAL_RADIUS));
+  if (canvas.dataset.signalStage !== signalStage) canvas.dataset.signalStage = signalStage;
+  if (canvas.dataset.signalReady !== signalReady) canvas.dataset.signalReady = signalReady;
   if (!shotName && !state.travel.open && !state.travel.flight) {
     drawTradeHud(ctx, viewport, state, tradeSession);
   }

@@ -6,6 +6,7 @@ import { queueVistaScenery } from "./vista-scenery.js";
 import { queueVistaActors } from "./vista-actors.js";
 import { guidancePath } from "./quest-guidance.js";
 import { queueEchoVista } from "./echo-art.js";
+import { queueSignalVista } from "./signal-art.js";
 
 const gap=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
 
@@ -55,6 +56,7 @@ export function drawVista(ctx,cam,state,t) {
   queueVistaActors(scene,cam,state,t);
   queueQuestBeacon(scene,state,t);
   queueEchoVista(scene,cam,state,t);
+  queueSignalVista(scene,cam,state,t);
   scene.flush();
   // A slim warm edge vignette focuses the view without concealing the UI.
   const shade=ctx.createRadialGradient(cam.w*.5,cam.h*.47,cam.h*.47,cam.w*.5,cam.h*.47,cam.w*.71);
